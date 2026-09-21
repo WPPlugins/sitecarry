@@ -1,0 +1,826 @@
+/*
+ * Sitecarry admin.
+ *
+ * The plugin's argument is that a backup is only worth what it restores, so the
+ * screens are laid out like evidence: one consistent state mark (a dot) that means
+ * the same thing everywhere, and a monospace face for anything that is a fact
+ * rather than a sentence — sizes, counts, passphrases, package ids, log lines.
+ * Prose stays in the admin's own face. Nothing here loads a font or an image.
+ *
+ * Accents follow the admin colour scheme. Reds and greens do not: a failure is not
+ * a brand colour.
+ */
+
+.sitecarry-wrap {
+	--scy-ink: #1d2327;
+	--scy-muted: #646970;
+	--scy-paper: #fff;
+	--scy-rule: #dcdcde;
+	--scy-rule-soft: #f0f0f1;
+	--scy-accent: var( --wp-admin-theme-color, #2271b1 );
+	--scy-good: #00752f;
+	--scy-good-tint: #e6f4ea;
+	--scy-warn: #8a5a00;
+	--scy-warn-tint: #fbf3e0;
+	--scy-bad: #b32d2e;
+	--scy-bad-tint: #fcf0f1;
+	--scy-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	--scy-radius: 6px;
+	max-width: 1100px;
+}
+
+/* ---- Page head ---------------------------------------------------------- */
+
+.sitecarry-head {
+	align-items: flex-end;
+	display: flex;
+	gap: 16px;
+	justify-content: space-between;
+	margin: 8px 0 20px;
+}
+
+.sitecarry-head h1 {
+	font-size: 23px;
+	font-weight: 600;
+	letter-spacing: -.01em;
+	line-height: 1.2;
+	margin: 0 0 4px;
+	padding: 0;
+}
+
+.sitecarry-lede {
+	color: var( --scy-muted );
+	font-size: 14px;
+	margin: 0;
+	max-width: 62ch;
+}
+
+.sitecarry-version {
+	color: var( --scy-muted );
+	font-family: var( --scy-mono );
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+/* ---- Cards -------------------------------------------------------------- */
+
+.sitecarry-card {
+	background: var( --scy-paper );
+	border: 1px solid var( --scy-rule );
+	border-radius: var( --scy-radius );
+	margin: 0 0 20px;
+	padding: 22px 24px;
+}
+
+.sitecarry-card-head {
+	align-items: baseline;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	justify-content: space-between;
+	margin: 0 0 14px;
+}
+
+.sitecarry-card-head h2 {
+	font-size: 15px;
+	font-weight: 600;
+	margin: 0;
+	padding: 0;
+}
+
+.sitecarry-card-meta {
+	color: var( --scy-muted );
+	font-size: 13px;
+}
+
+.sitecarry-count {
+	background: var( --scy-rule-soft );
+	border-radius: 999px;
+	color: var( --scy-muted );
+	font-family: var( --scy-mono );
+	font-size: 11px;
+	margin-left: 8px;
+	padding: 2px 8px;
+	vertical-align: middle;
+}
+
+.sitecarry-fine {
+	color: var( --scy-muted );
+	font-size: 12px;
+	margin: 12px 0 0;
+}
+
+/* ---- The state mark ----------------------------------------------------- */
+
+.sitecarry-dot {
+	background: var( --scy-rule );
+	border-radius: 50%;
+	display: inline-block;
+	flex: none;
+	height: 8px;
+	width: 8px;
+}
+
+.is-good > .sitecarry-dot,
+.is-good .sitecarry-dot { background: var( --scy-good ); }
+.is-warn > .sitecarry-dot,
+.is-warn .sitecarry-dot { background: var( --scy-warn ); }
+.is-bad > .sitecarry-dot,
+.is-bad .sitecarry-dot { background: var( --scy-bad ); }
+
+/* ---- The ledger: is this site protected right now? ---------------------- */
+
+.sitecarry-status {
+	background: var( --scy-paper );
+	border: 1px solid var( --scy-rule );
+	border-radius: var( --scy-radius );
+	display: flex;
+	flex-wrap: wrap;
+	margin: 0 0 20px;
+	overflow: hidden;
+}
+
+.sitecarry-status-item {
+	/* border-box, or the padding is added to the basis and the fifth item wraps
+	   onto a row of its own: five wanted 1080px inside a 1063px strip. */
+	box-sizing: border-box;
+	border-right: 1px solid var( --scy-rule-soft );
+	flex: 1 1 180px;
+	padding: 16px 20px 14px;
+	position: relative;
+}
+
+.sitecarry-status-item:last-child {
+	border-right: 0;
+}
+
+.sitecarry-status dt,
+.sitecarry-status dd {
+	margin: 0;
+}
+
+.sitecarry-status-label {
+	align-items: center;
+	color: var( --scy-muted );
+	display: flex;
+	font-size: 11px;
+	gap: 7px;
+	letter-spacing: .06em;
+	margin-bottom: 6px;
+	text-transform: uppercase;
+}
+
+.sitecarry-status-item strong {
+	color: var( --scy-ink );
+	display: block;
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.3;
+	/* If a value does have to wrap — a long bucket name — break it evenly rather
+	   than leaving one word stranded on the second line. */
+	text-wrap: balance;
+}
+
+.sitecarry-status-item.is-warn strong,
+.sitecarry-warn {
+	color: var( --scy-warn );
+}
+
+.sitecarry-status-item.is-bad strong {
+	color: var( --scy-bad );
+}
+
+/* ---- Run a backup -------------------------------------------------------- */
+
+.sitecarry-run-row {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px 20px;
+}
+
+.sitecarry-run-note {
+	color: var( --scy-muted );
+	margin: 0;
+	max-width: 56ch;
+}
+
+.sitecarry-progress {
+	border-top: 1px solid var( --scy-rule-soft );
+	margin-top: 18px;
+	max-width: 720px;
+	padding-top: 18px;
+}
+
+.sitecarry-bar {
+	background: var( --scy-rule-soft );
+	border-radius: 999px;
+	height: 10px;
+	overflow: hidden;
+}
+
+.sitecarry-bar span {
+	background: var( --scy-accent );
+	display: block;
+	height: 100%;
+	transition: width 240ms ease;
+	width: 0;
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+	.sitecarry-bar span {
+		transition: none;
+	}
+}
+
+.sitecarry-status-line {
+	color: var( --scy-ink );
+	font-family: var( --scy-mono );
+	font-size: 12.5px;
+	margin: 10px 0 0;
+}
+
+.sitecarry-mode {
+	margin: 4px 0 0;
+}
+
+.sitecarry-stop-row {
+	margin: 12px 0 0;
+}
+
+.sitecarry-stop-hint {
+	color: var( --scy-bad );
+	margin-left: 8px;
+}
+
+.sitecarry-error {
+	margin: 16px 0 0;
+}
+
+/* ---- Packages ----------------------------------------------------------- */
+
+.sitecarry-packages {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.sitecarry-package {
+	border-top: 1px solid var( --scy-rule-soft );
+	display: grid;
+	gap: 6px 28px;
+	grid-template-columns: minmax( 0, 1fr ) auto auto;
+	margin: 0;
+	padding: 16px 0;
+}
+
+.sitecarry-package:first-child {
+	border-top: 0;
+	padding-top: 4px;
+}
+
+.sitecarry-package-when {
+	color: var( --scy-ink );
+	font-size: 15px;
+	font-weight: 600;
+	grid-column: 1;
+	grid-row: 1;
+}
+
+/* The passphrase sits between the facts and the actions — beside Restore, which
+   is the button that will ask for it, and filling a gap that was 400px of nothing
+   on a wide screen. */
+.sitecarry-package-key {
+	align-self: center;
+	grid-column: 2;
+	grid-row: 1 / span 3;
+	text-align: right;
+}
+
+.sitecarry-package-actions {
+	align-self: center;
+	grid-column: 3;
+	grid-row: 1 / span 3;
+	justify-self: end;
+}
+
+.sitecarry-package-tags {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 14px;
+	grid-column: 1;
+	grid-row: 2;
+}
+
+.sitecarry-tag {
+	align-items: center;
+	color: var( --scy-muted );
+	display: inline-flex;
+	font-size: 12px;
+	gap: 6px;
+}
+
+.sitecarry-tag-good { color: var( --scy-good ); }
+.sitecarry-tag-bad { color: var( --scy-bad ); }
+.sitecarry-tag-part { color: var( --scy-warn ); }
+
+.sitecarry-package-facts {
+	color: var( --scy-muted );
+	font-family: var( --scy-mono );
+	font-size: 12.5px;
+	grid-column: 1;
+	grid-row: 3;
+	overflow-wrap: anywhere;
+}
+
+.sitecarry-package-facts b {
+	color: var( --scy-ink );
+	font-weight: 500;
+}
+
+.sitecarry-secret-label {
+	color: var( --scy-muted );
+	display: block;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+	font-size: 11px;
+	letter-spacing: .04em;
+	margin-bottom: 4px;
+	text-transform: uppercase;
+}
+
+.sitecarry-secret {
+	background: var( --scy-rule-soft );
+	border-radius: 4px;
+	font-family: var( --scy-mono );
+	font-size: 12.5px;
+	letter-spacing: .02em;
+	padding: 2px 7px;
+	white-space: nowrap;
+}
+
+.sitecarry-verify-result {
+	font-size: 12.5px;
+	grid-column: 1 / -1;
+	margin: 4px 0 0;
+}
+
+.sitecarry-verify-result.is-good { color: var( --scy-good ); }
+.sitecarry-verify-result.is-bad { color: var( --scy-bad ); font-weight: 600; }
+
+.sitecarry-empty {
+	color: var( --scy-muted );
+	max-width: 62ch;
+	padding: 8px 0 4px;
+}
+
+.sitecarry-empty strong {
+	color: var( --scy-ink );
+	display: block;
+	font-size: 15px;
+	margin-bottom: 6px;
+}
+
+.sitecarry-empty p {
+	margin: 0 0 8px;
+}
+
+/* One primary action; the rest in a menu that opens without JavaScript, because
+   two of its items are ordinary download links. */
+.sitecarry-actions {
+	align-items: flex-start;
+	display: flex;
+	gap: 6px;
+}
+
+.sitecarry-more {
+	position: relative;
+}
+
+.sitecarry-more > summary {
+	cursor: pointer;
+	display: inline-block;
+	list-style: none;
+}
+
+.sitecarry-more > summary::-webkit-details-marker {
+	display: none;
+}
+
+.sitecarry-more > summary::after {
+	content: " \25BE";
+}
+
+.sitecarry-more-menu {
+	background: var( --scy-paper );
+	border: 1px solid var( --scy-rule );
+	border-radius: var( --scy-radius );
+	box-shadow: 0 6px 18px rgba( 0, 0, 0, .10 );
+	min-width: 200px;
+	padding: 6px 0;
+	position: absolute;
+	right: 0;
+	top: calc( 100% + 4px );
+	z-index: 10;
+}
+
+.sitecarry-more-menu a,
+.sitecarry-more-menu button {
+	background: none;
+	border: 0;
+	color: var( --scy-ink );
+	cursor: pointer;
+	display: block;
+	font-size: 13px;
+	padding: 8px 14px;
+	text-align: left;
+	text-decoration: none;
+	width: 100%;
+}
+
+.sitecarry-more-menu a:hover,
+.sitecarry-more-menu a:focus,
+.sitecarry-more-menu button:hover,
+.sitecarry-more-menu button:focus {
+	background: var( --scy-rule-soft );
+}
+
+.sitecarry-more-menu .sitecarry-danger {
+	border-top: 1px solid var( --scy-rule-soft );
+	color: var( --scy-bad );
+	margin-top: 6px;
+	padding-top: 10px;
+}
+
+.sitecarry-more-menu .sitecarry-danger:hover,
+.sitecarry-more-menu .sitecarry-danger:focus {
+	background: var( --scy-bad-tint );
+}
+
+/* ---- Recent activity: a timeline with a spine ---------------------------- */
+
+.sitecarry-timeline {
+	list-style: none;
+	margin: 6px 0 0;
+	padding: 0;
+	position: relative;
+}
+
+.sitecarry-timeline::before {
+	background: var( --scy-rule );
+	bottom: 10px;
+	content: "";
+	left: 3px;
+	position: absolute;
+	top: 10px;
+	width: 2px;
+}
+
+.sitecarry-timeline li {
+	display: grid;
+	gap: 2px 14px;
+	grid-template-columns: 8px 215px minmax( 0, 1fr );
+	margin: 0;
+	padding: 7px 0;
+	position: relative;
+}
+
+.sitecarry-timeline .sitecarry-dot {
+	margin-top: 5px;
+	outline: 3px solid var( --scy-paper );
+}
+
+.sitecarry-log-when {
+	color: var( --scy-muted );
+	font-family: var( --scy-mono );
+	font-size: 12px;
+	padding-top: 1px;
+}
+
+.sitecarry-log-kind {
+	font-weight: 600;
+}
+
+.sitecarry-log-kind::after {
+	color: var( --scy-rule );
+	content: " \00B7 ";
+	font-weight: 400;
+}
+
+.sitecarry-log-detail {
+	color: var( --scy-muted );
+	font-family: var( --scy-mono );
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+/* Kind and detail share the third column, so a line reads as one sentence. */
+.sitecarry-log-line {
+	grid-column: 3;
+}
+
+.sitecarry-timeline li.is-bad .sitecarry-log-kind {
+	color: var( --scy-bad );
+}
+
+/* ---- Help, folded ------------------------------------------------------- */
+
+.sitecarry-help details {
+	border-top: 1px solid var( --scy-rule-soft );
+}
+
+.sitecarry-help details:first-of-type {
+	border-top: 0;
+}
+
+.sitecarry-help summary {
+	cursor: pointer;
+	font-size: 14px;
+	font-weight: 600;
+	padding: 12px 0;
+}
+
+.sitecarry-help details[open] > summary {
+	padding-bottom: 6px;
+}
+
+.sitecarry-help details > :not( summary ) {
+	color: var( --scy-muted );
+	max-width: 72ch;
+}
+
+.sitecarry-help ol {
+	margin: 0 0 12px 20px;
+}
+
+.sitecarry-help li {
+	margin-bottom: 6px;
+}
+
+.sitecarry-help details > :last-child {
+	margin-bottom: 14px;
+}
+
+/* ---- Settings screens: intro on the left, controls on the right --------- */
+
+.sitecarry-section {
+	display: grid;
+	gap: 8px 40px;
+	grid-template-columns: 220px minmax( 0, 1fr );
+}
+
+.sitecarry-section-intro h2 {
+	font-size: 15px;
+	font-weight: 600;
+	margin: 0 0 6px;
+	padding: 0;
+}
+
+.sitecarry-section-intro p {
+	color: var( --scy-muted );
+	font-size: 13px;
+	margin: 0;
+}
+
+.sitecarry-section .form-table {
+	margin-top: -8px;
+}
+
+.sitecarry-section .form-table th {
+	padding: 14px 10px 14px 0;
+	width: 150px;
+}
+
+.sitecarry-section .form-table td {
+	padding: 12px 0;
+}
+
+.sitecarry-section .form-table tr:first-child th,
+.sitecarry-section .form-table tr:first-child td {
+	padding-top: 6px;
+}
+
+.sitecarry-section h3 {
+	font-size: 14px;
+	margin: 0 0 6px;
+}
+
+.sitecarry-save {
+	margin-top: 4px;
+}
+
+.sitecarry-save .submit {
+	margin: 0;
+	padding: 0;
+}
+
+/* The second and third paragraph under a control. Each one earns its place — the
+   reasoning behind a default, the trade a setting makes — but stacked under every
+   control they turned the screen into a wall. The first line stays; the rest is
+   here for anyone who wants it. */
+.sitecarry-why {
+	margin: 6px 0 0;
+}
+
+.sitecarry-why > summary {
+	color: var( --scy-muted );
+	cursor: pointer;
+	display: inline-block;
+	font-size: 12px;
+	list-style: none;
+}
+
+.sitecarry-why > summary::-webkit-details-marker {
+	display: none;
+}
+
+.sitecarry-why > summary::after {
+	content: " \25BE";
+}
+
+.sitecarry-why[open] > summary {
+	margin-bottom: 4px;
+}
+
+.sitecarry-why[open] > summary::after {
+	content: " \25B4";
+}
+
+.sitecarry-why .description:first-of-type {
+	margin-top: 0;
+}
+
+/* Set-up guides on the Storage screen. */
+.sitecarry-guide {
+	background: var( --scy-paper );
+	border: 1px solid var( --scy-rule );
+	border-left: 4px solid var( --scy-accent );
+	border-radius: 4px;
+	margin: 12px 0 20px;
+	max-width: 780px;
+	padding: 0 16px;
+}
+
+.sitecarry-guide > summary {
+	cursor: pointer;
+	font-weight: 600;
+	margin: 0 0 0 -4px;
+	padding: 12px 0;
+}
+
+.sitecarry-guide[open] > summary {
+	border-bottom: 1px solid var( --scy-rule-soft );
+	margin-bottom: 12px;
+}
+
+.sitecarry-guide ol,
+.sitecarry-guide ul {
+	margin: 0 0 14px 20px;
+}
+
+.sitecarry-guide li {
+	margin-bottom: 10px;
+}
+
+.sitecarry-guide p:last-child {
+	margin-bottom: 14px;
+}
+
+.sitecarry-guide em {
+	color: var( --scy-muted );
+}
+
+.sitecarry-code {
+	background: var( --scy-rule-soft );
+	border: 1px solid var( --scy-rule );
+	border-radius: 4px;
+	font-family: var( --scy-mono );
+	font-size: 12px;
+	margin: 8px 0 0;
+	overflow-x: auto;
+	padding: 10px 12px;
+}
+
+.sitecarry-code-inline {
+	display: inline-block;
+	margin-top: 4px;
+	word-break: break-all;
+}
+
+.sitecarry-list {
+	list-style: none;
+	margin-left: 0;
+}
+
+.sitecarry-list li {
+	margin-bottom: 4px;
+}
+
+.sitecarry-connected {
+	color: var( --scy-good );
+	font-weight: 600;
+}
+
+.sitecarry-test-result {
+	display: inline-block;
+	margin-left: 10px;
+}
+
+.sitecarry-test-result.is-good { color: var( --scy-good ); }
+.sitecarry-test-result.is-bad { color: var( --scy-bad ); }
+
+.sitecarry-restore-help {
+	margin: 0 0 14px;
+}
+
+.sitecarry-restore-help ol {
+	margin: 0 0 8px 18px;
+}
+
+.sitecarry-restore-help li,
+.sitecarry-restore-help p {
+	color: var( --scy-muted );
+	font-size: 13px;
+	margin: 0 0 6px;
+	max-width: 70ch;
+}
+
+.sitecarry-muted {
+	color: var( --scy-muted );
+}
+
+/* ---- Narrow screens, at the admin's own breakpoint ---------------------- */
+
+@media screen and ( max-width: 782px ) {
+	.sitecarry-head {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+
+	.sitecarry-status-item {
+		border-right: 0;
+		border-top: 1px solid var( --scy-rule-soft );
+		flex-basis: 100%;
+	}
+
+	.sitecarry-status-item:first-child {
+		border-top: 0;
+	}
+
+	.sitecarry-package {
+		grid-template-columns: minmax( 0, 1fr );
+	}
+
+	.sitecarry-package-when,
+	.sitecarry-package-tags,
+	.sitecarry-package-facts,
+	.sitecarry-package-key,
+	.sitecarry-package-actions {
+		grid-column: 1;
+		grid-row: auto;
+		justify-self: start;
+		text-align: left;
+	}
+
+	.sitecarry-package-key {
+		margin-top: 2px;
+	}
+
+	.sitecarry-actions {
+		flex-wrap: wrap;
+	}
+
+	/* A dropdown anchored to the right edge of a narrow cell hangs off the
+	   screen. Below the breakpoint it becomes part of the flow instead. */
+	.sitecarry-more[open] > .sitecarry-more-menu {
+		box-shadow: none;
+		margin-top: 6px;
+		min-width: 0;
+		position: static;
+		width: 100%;
+	}
+
+	.sitecarry-timeline li {
+		grid-template-columns: 8px minmax( 0, 1fr );
+	}
+
+	.sitecarry-log-line {
+		grid-column: 2;
+	}
+
+	.sitecarry-section {
+		grid-template-columns: minmax( 0, 1fr );
+	}
+
+	.sitecarry-guide {
+		max-width: 100%;
+	}
+
+	.sitecarry-code {
+		font-size: 11px;
+	}
+}
+
+/* Note: the reds and greens above are deliberately NOT tied to the admin colour
+   scheme. A failure is not an accent — a scheme that made "failed" look like
+   "fine" would be a bug rather than a preference. */

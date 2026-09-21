@@ -1,0 +1,264 @@
+<?php
+/**
+ * Seals the package: adds the SQL dump and manifest, then cleans up.
+ *
+ * @package Sitecarry
+ */
+
+namespace Dotance\Sitecarry\Steps;
+
+use Dotance\Sitecarry\Budget;
+use Dotance\Sitecarry\Job;
+use Dotance\Sitecarry\Paths;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/*
+ * Exception messages here are not output. One reaches a screen only after being
+ * escaped at the point of display — `wp_die( esc_html( … ) )` in PHP, and
+ * `element.textContent` in admin.js, which cannot render markup at all. Escaping
+ * at the throw site as well would double-escape those, and would put HTML entities
+ * into log files, WP-CLI output and failure emails.
+ */
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped
+
+/**
+ * The manifest is what a restore reads before touching anything, so it records the
+ * full origin environment — URLs, prefix, versions — not just a file count.
+ */
+final class Step_Finalize implements Step_Interface {
+
+	/**
+	 * Hashing is linear in archive size; past this it would blow the budget on its
+	 * own, so it is skipped and reported as absent rather than silently wrong.
+	 */
+	const MAX_HASH_BYTES = 536870912;
+
+	/**
+	 * {@inheritDoc}
+	 */
+	public function run( Job $job, Budget $budget ) {
+		$archive = Paths::job_file( $job->id(), 'archive.zip' );
+		$sql     = Paths::job_file( $job->id(), 'database.sql' );
+		$target  = Paths::job_file( $job->id(), 'manifest.json' );
+
+		foreach ( array( $archive, $sql, $target ) as $path ) {
+			if ( is_wp_error( $path ) ) {
+				throw new \RuntimeException( $path->get_error_message() );
+			}
+		}
+
+		// The passphrase authorises this package's restore installer. Only its hash
+		// goes into the package; the passphrase stays here, on the origin server.
+		$passphrase = \Dotance\Sitecarry\Secret::generate();
+		\Dotance\Sitecarry\Secret::store( $job->id(), $passphrase );
+
+		$manifest = $this->manifest( $job, \Dotance\Sitecarry\Secret::hash( $passphrase ), $this->chain( $job ) );
+		$json     = wp_json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+
+		$directory = Paths::job_file( $job->id(), 'cd.bin' );
+
+		if ( is_wp_error( $directory ) ) {
+			throw new \RuntimeException( $directory->get_error_message() );
+		}
+
+		// Appended with the same writer the file step used — reopening a multi-
+		// gigabyte archive with ZipArchive to add two entries would rewrite all of it.
+		$files = (array) $job->get( 'files', array() );
+		$zip   = new \Dotance\Sitecarry\Zip( $archive, $directory, isset( $files['zip'] ) ? (array) $files['zip'] : array() );
+
+		if ( is_readable( $sql ) ) {
+			// Always deflated: a SQL dump is highly compressible, and it is usually
+			// the one part of a package where compression clearly pays.
+			$zip->add_file( 'database.sql', $sql, 6 );
+		}
+
+		$zip->add_string( 'manifest.json', $json );
+		$zip->close();
+
+		$files['zip'] = $zip->state();
+
+		$job->set( 'files', $files );
+
+		$size = (int) @filesize( $archive ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+
+		$manifest['archive'] = array(
+			'bytes'  => $size,
+			'sha256' => $size > 0 && $size <= self::MAX_HASH_BYTES ? hash_file( 'sha256', $archive ) : null,
+		);
+
+		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			$target,
+			wp_json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES )
+		);
+
+		// The SQL dump now lives inside the archive; a second plain copy would double
+		// the disk cost and expose the database twice.
+		//
+		// files.txt is deliberately kept: it is this package's file index, and the
+		// next incremental backup measures the site against it.
+		// cd.bin has just been appended into the archive as its central directory.
+		foreach ( array( 'database.sql', 'cd.bin' ) as $suffix ) {
+			$temp = Paths::job_file( $job->id(), $suffix );
+
+			if ( ! is_wp_error( $temp ) && file_exists( $temp ) ) {
+				wp_delete_file( $temp );
+			}
+		}
+
+		$job->set(
+			'result',
+			array(
+				'bytes'  => $size,
+				'files'  => isset( $manifest['files']['count'] ) ? $manifest['files']['count'] : 0,
+				'sha256' => $manifest['archive']['sha256'],
+			)
+		);
+
+		/**
+		 * Fires once a package is complete. Add-ons use this to upload it to remote
+		 * storage, send notifications, and apply retention rules.
+		 *
+		 * @param string $id       Job id.
+		 * @param string $archive  Absolute path to the finished archive.
+		 * @param array  $manifest Package manifest.
+		 */
+		do_action( 'sitecarry_package_complete', $job->id(), $archive, $manifest );
+
+		return true;
+	}
+
+	/**
+	 * Describes the origin site in enough detail for a restore to adapt to a new one.
+	 *
+	 * Describes this package's place in its chain.
+	 *
+	 * `packages` is the ordered replay list a restore needs — base first, this
+	 * package last. It is written here rather than worked out at restore time
+	 * because the installer runs without WordPress and cannot go looking.
+	 *
+	 * @param Job $job Job being run.
+	 * @return array
+	 */
+	private function chain( Job $job ) {
+		$plan   = (array) $job->get( 'chain', array() );
+		$type   = isset( $plan['type'] ) ? (string) $plan['type'] : 'full';
+		$parent = isset( $plan['parent'] ) ? (string) $plan['parent'] : '';
+		$id     = $job->id();
+
+		$incremental = 'incremental' === $type && '' !== $parent;
+
+		$members   = $incremental ? \Dotance\Sitecarry\Chain::members( $parent ) : array();
+		$members[] = $id;
+
+		$deleted = array();
+
+		if ( $incremental ) {
+			$before = Paths::job_file( $parent, 'files.txt' );
+			$now    = Paths::job_file( $id, 'files.txt' );
+
+			// Files the parent had and this package does not. Without recording
+			// them, anything deleted from the site would come back on restore —
+			// the base archive still holds it and nothing says otherwise.
+			if ( ! is_wp_error( $before ) && ! is_wp_error( $now ) ) {
+				$deleted = \Dotance\Sitecarry\Chain::deletions( $before, $now );
+			}
+		}
+
+		$packages = array();
+
+		foreach ( $members as $member ) {
+			$packages[] = array(
+				'id'      => $member,
+				'archive' => $member . '_archive.zip',
+			);
+		}
+
+		return array(
+			'id'       => $incremental && ! empty( $plan['chain'] ) ? (string) $plan['chain'] : $id,
+			'type'     => $incremental ? 'incremental' : 'full',
+			'parent'   => $parent,
+			'position' => count( $members ),
+			'packages' => $packages,
+			'deleted'  => $deleted,
+		);
+	}
+
+	/**
+	 * @param Job    $job   Job being run.
+	 * @param string $hash  Hash of the restore passphrase.
+	 * @param array  $chain This package's chain description.
+	 * @return array
+	 */
+	private function manifest( Job $job, $hash, array $chain ) {
+		global $wpdb, $wp_version;
+
+		$scan = (array) $job->get( 'scan', array() );
+		$db   = (array) $job->get( 'db', array() );
+
+		return array(
+			'generator'   => 'Sitecarry ' . SITECARRY_VERSION,
+			'format'      => 1,
+			'created_at'  => gmdate( 'c' ),
+			'site'        => array(
+				'site_url'     => get_site_url(),
+				'home_url'     => get_home_url(),
+				'abspath'      => Paths::site_root(),
+				'multisite'    => is_multisite(),
+				'wp_version'   => isset( $wp_version ) ? $wp_version : '',
+				'php_version'  => PHP_VERSION,
+				'active_theme' => (string) get_stylesheet(),
+			),
+			'database'    => array(
+				'name'       => defined( 'DB_NAME' ) ? DB_NAME : '',
+				'prefix'     => $wpdb->prefix,
+				'charset'    => (string) $wpdb->charset,
+				'collate'    => (string) $wpdb->collate,
+				'server'     => (string) $wpdb->db_version(),
+				'tables'     => isset( $db['tables'] ) ? array_values( (array) $db['tables'] ) : array(),
+				'rows'       => isset( $db['rows'] ) ? (int) $db['rows'] : 0,
+			),
+			'files'       => array(
+				// `count` is every file on the site; `archived` is what this package
+				// actually carries. They differ for an increment.
+				'count'         => isset( $scan['files'] ) ? (int) $scan['files'] : 0,
+				'bytes'         => isset( $scan['bytes'] ) ? (int) $scan['bytes'] : 0,
+				'archived'      => isset( $scan['changed'] ) ? (int) $scan['changed'] : 0,
+				'archived_bytes' => isset( $scan['changed_bytes'] ) ? (int) $scan['changed_bytes'] : 0,
+				'prefix'        => Step_Files::PREFIX,
+				'skipped'       => isset( $scan['skipped'] ) ? array_values( (array) $scan['skipped'] ) : array(),
+			),
+			'chain'       => $chain,
+			'plugins'     => $this->active_plugins(),
+			'options'     => (array) $job->get( 'options', array() ),
+			'restore'     => array(
+				'password_hash' => $hash,
+			),
+		);
+	}
+
+	/**
+	 * @return string[] Active plugin files, recorded so a restore can report drift.
+	 */
+	private function active_plugins() {
+		$active = get_option( 'active_plugins', array() );
+
+		return is_array( $active ) ? array_values( array_map( 'strval', $active ) ) : array();
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	public function label() {
+		return __( 'Finishing package', 'sitecarry' );
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	public function percent( Job $job ) {
+		return 50;
+	}
+}

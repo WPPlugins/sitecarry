@@ -1,0 +1,896 @@
+<?php
+/**
+ * Admin screen, AJAX endpoints and package downloads.
+ *
+ * @package Sitecarry
+ */
+
+namespace Dotance\Sitecarry\Admin;
+
+use Dotance\Sitecarry\Chain;
+use Dotance\Sitecarry\Installer;
+use Dotance\Sitecarry\Job;
+use Dotance\Sitecarry\Notifier;
+use Dotance\Sitecarry\Paths;
+use Dotance\Sitecarry\Plugin;
+use Dotance\Sitecarry\Runner;
+use Dotance\Sitecarry\Background;
+use Dotance\Sitecarry\Rehearsal;
+use Dotance\Sitecarry\Rehearsal_Schedule;
+use Dotance\Sitecarry\Schedule;
+use Dotance\Sitecarry\Secret;
+use Dotance\Sitecarry\Settings;
+use Dotance\Sitecarry\Storage\Storage;
+use Dotance\Sitecarry\Verifier;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * The browser drives the backup by polling `sitecarry_tick`. That keeps the whole
+ * job resumable on hosts where WP-Cron is unreliable, and gives real progress.
+ */
+final class Admin {
+
+	const MENU_SLUG = 'sitecarry';
+	const NONCE     = 'sitecarry_admin';
+	const CAPABILITY = 'manage_options';
+
+	/**
+	 * Screens, in menu order: slug => [label, render method, settings section].
+	 *
+	 * Split across screens rather than tabbed into one, because each screen then
+	 * owns a plain form with its own submit — no tab state to keep, and no way for
+	 * one form to overwrite settings that belong to another.
+	 */
+	const SCREENS = array(
+		'sitecarry'               => array( 'Backups', 'render_backups', '' ),
+		'sitecarry-settings'      => array( 'Settings', 'render_settings', 'general' ),
+		'sitecarry-storage'       => array( 'Storage', 'render_storage', 'storage' ),
+		'sitecarry-notifications' => array( 'Notifications', 'render_notifications', 'notify' ),
+	);
+
+	/**
+	 * Admin page hooks this plugin owns, for asset loading.
+	 *
+	 * @var string[]
+	 */
+	private $hooks = array();
+
+	/**
+	 * Registers admin hooks.
+	 */
+	public function __construct() {
+		add_action( 'admin_menu', array( $this, 'register_menu' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue' ) );
+		add_action( 'wp_ajax_sitecarry_start', array( $this, 'ajax_start' ) );
+		add_action( 'wp_ajax_sitecarry_tick', array( $this, 'ajax_tick' ) );
+		add_action( 'wp_ajax_sitecarry_status', array( $this, 'ajax_status' ) );
+		add_action( 'wp_ajax_sitecarry_delete', array( $this, 'ajax_delete' ) );
+		add_action( 'wp_ajax_sitecarry_cancel', array( $this, 'ajax_cancel' ) );
+		add_action( 'wp_ajax_sitecarry_test_storage', array( $this, 'ajax_test_storage' ) );
+		add_action( 'wp_ajax_sitecarry_test_notify', array( $this, 'ajax_test_notify' ) );
+		add_action( 'wp_ajax_sitecarry_verify', array( $this, 'ajax_verify' ) );
+		add_action( 'wp_ajax_sitecarry_rehearse', array( $this, 'ajax_rehearse' ) );
+		add_action( 'admin_post_sitecarry_download', array( $this, 'download' ) );
+		add_action( 'admin_post_sitecarry_installer', array( $this, 'download_installer' ) );
+		add_action( 'admin_post_sitecarry_settings', array( $this, 'save_settings' ) );
+		add_action( 'admin_post_sitecarry_drive_connect', array( $this, 'drive_connect' ) );
+		add_action( 'admin_post_sitecarry_drive_disconnect', array( $this, 'drive_disconnect' ) );
+	}
+
+	/**
+	 * Where Google sends the operator back to after consent.
+	 *
+	 * @return string The address Google must be told to send the operator back to.
+	 */
+	public static function drive_redirect() {
+		return admin_url( 'admin.php?page=sitecarry-storage' );
+	}
+
+	/**
+	 * Sends the operator to Google to grant access.
+	 */
+	public function drive_connect() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'You are not allowed to change these settings.', 'sitecarry' ), 403 );
+		}
+
+		check_admin_referer( 'sitecarry_drive_connect' );
+
+		$settings = Settings::all();
+
+		if ( '' === $settings['drive_client_id'] || '' === $settings['drive_client_secret'] ) {
+			wp_die( esc_html__( 'Save the Google client id and secret first.', 'sitecarry' ), 400 );
+		}
+
+		Storage::load();
+
+		// The state is a nonce: it comes back untouched from Google and proves the
+		// redirect belongs to the person who started it.
+		wp_redirect( // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- Google's consent screen is not a local URL.
+			\Sitecarry_Drive::consent_url(
+				$settings['drive_client_id'],
+				self::drive_redirect(),
+				wp_create_nonce( 'sitecarry_drive_state' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Forgets the stored Google connection.
+	 */
+	public function drive_disconnect() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'You are not allowed to change these settings.', 'sitecarry' ), 403 );
+		}
+
+		check_admin_referer( 'sitecarry_drive_disconnect' );
+
+		$settings                          = Settings::all();
+		$settings['drive_refresh_token']   = '';
+
+		update_option( Settings::OPTION, $settings );
+
+		wp_safe_redirect( admin_url( 'admin.php?page=sitecarry-storage' ) );
+		exit;
+	}
+
+	/**
+	 * Finishes the Google handshake when the operator lands back on this screen.
+	 *
+	 * @return string An error to show, or an empty string.
+	 */
+	private function complete_drive() {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- the state parameter is the nonce, checked below.
+		if ( ! isset( $_GET['code'] ) || ! isset( $_GET['state'] ) ) {
+			return '';
+		}
+
+		$code  = sanitize_text_field( wp_unslash( $_GET['code'] ) );
+		$state = sanitize_text_field( wp_unslash( $_GET['state'] ) );
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		if ( ! wp_verify_nonce( $state, 'sitecarry_drive_state' ) ) {
+			return __( 'That Google response did not match this site. Start the connection again.', 'sitecarry' );
+		}
+
+		$settings = Settings::all();
+
+		Storage::load();
+
+		try {
+			$settings['drive_refresh_token'] = \Sitecarry_Drive::exchange_code(
+				$settings['drive_client_id'],
+				$settings['drive_client_secret'],
+				$code,
+				self::drive_redirect()
+			);
+		} catch ( \RuntimeException $e ) {
+			return $e->getMessage();
+		}
+
+		update_option( Settings::OPTION, $settings );
+
+		// Redirect so the one-time code leaves the address bar and the browser
+		// history — reloading with it still there would fail confusingly.
+		wp_safe_redirect( add_query_arg( 'sitecarry-saved', '1', admin_url( 'admin.php?page=sitecarry-storage' ) ) );
+		exit;
+	}
+
+	/**
+	 * Stores the settings form and rewrites the cron event to match.
+	 */
+	public function save_settings() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'You are not allowed to change these settings.', 'sitecarry' ), 403 );
+		}
+
+		check_admin_referer( 'sitecarry_settings' );
+
+		$page    = isset( $_POST['screen'] ) ? sanitize_key( wp_unslash( $_POST['screen'] ) ) : self::MENU_SLUG;
+		$page    = isset( self::SCREENS[ $page ] ) ? $page : self::MENU_SLUG;
+		$section = self::SCREENS[ $page ][2];
+
+		if ( ! isset( Settings::SECTIONS[ $section ] ) ) {
+			wp_die( esc_html__( 'That screen has no settings to save.', 'sitecarry' ), 400 );
+		}
+
+		// Only this screen's own fields are read, so submitting one form cannot reset
+		// settings that live on another. Settings::sanitize() then validates each
+		// sanitized value against its allowed range or list.
+		$submitted = array();
+
+		foreach ( Settings::SECTIONS[ $section ] as $key ) {
+			if ( ! isset( $_POST[ $key ] ) || ! is_scalar( $_POST[ $key ] ) ) {
+				continue;
+			}
+
+			switch ( $key ) {
+				case 'exclude':
+					$submitted[ $key ] = sanitize_textarea_field( wp_unslash( $_POST[ $key ] ) );
+					break;
+				case 'notify_email':
+					$submitted[ $key ] = sanitize_email( wp_unslash( $_POST[ $key ] ) );
+					break;
+				case 'notify_webhook':
+				case 's3_endpoint':
+					$submitted[ $key ] = esc_url_raw( wp_unslash( $_POST[ $key ] ) );
+					break;
+				case 'ftp_password':
+					// sanitize_text_field() would silently change a password that contains
+					// "<" or "%xx", and the login would then fail. Control characters are
+					// the only thing a password can never contain, so only those go. It is
+					// stored, never output, and sent only to the FTP server.
+					$submitted[ $key ] = preg_replace( '/[\x00-\x1F\x7F]/', '', (string) wp_unslash( $_POST[ $key ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized by the control-character strip on this line, explained above.
+					break;
+				default:
+					$submitted[ $key ] = sanitize_text_field( wp_unslash( $_POST[ $key ] ) );
+			}
+		}
+
+		Settings::update( $submitted, $section );
+
+		if ( 'general' === $section ) {
+			// Rewritten immediately, so the stored schedule can never disagree with
+			// the stored settings.
+			Schedule::reschedule();
+			Rehearsal_Schedule::reschedule();
+
+			// Retention may have been tightened; apply it now rather than at the next
+			// backup, or the user is left looking at packages they asked to be gone.
+			Schedule::apply_retention();
+		}
+
+		wp_safe_redirect( add_query_arg( 'sitecarry-saved', '1', admin_url( 'admin.php?page=' . $page ) ) );
+		exit;
+	}
+
+	/**
+	 * Adds the top-level menu.
+	 */
+	public function register_menu() {
+		$labels = array(
+			'sitecarry'               => __( 'Backups', 'sitecarry' ),
+			'sitecarry-settings'      => __( 'Settings', 'sitecarry' ),
+			'sitecarry-storage'       => __( 'Storage', 'sitecarry' ),
+			'sitecarry-notifications' => __( 'Notifications', 'sitecarry' ),
+		);
+
+		$this->hooks[] = add_menu_page(
+			__( 'Sitecarry', 'sitecarry' ),
+			__( 'Sitecarry', 'sitecarry' ),
+			self::CAPABILITY,
+			self::MENU_SLUG,
+			array( $this, 'render_backups' ),
+			'dashicons-archive',
+			81
+		);
+
+		foreach ( self::SCREENS as $slug => $screen ) {
+			$this->hooks[] = add_submenu_page(
+				self::MENU_SLUG,
+				$labels[ $slug ],
+				$labels[ $slug ],
+				self::CAPABILITY,
+				$slug,
+				array( $this, $screen[1] )
+			);
+		}
+	}
+
+	/**
+	 * Loads the admin script and stylesheet, on this plugin's screens only.
+	 *
+	 * @param string $hook Current admin page hook.
+	 */
+	public function enqueue( $hook ) {
+		// The page slug is checked as well as the hook. Hook suffixes depend on how
+		// WordPress happens to name a submenu, and a screen whose script never loads
+		// is a screen whose controls quietly do nothing.
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+		if ( ! in_array( $hook, $this->hooks, true ) && ! isset( self::SCREENS[ $page ] ) ) {
+			return;
+		}
+
+		$css = SITECARRY_PLUGIN_DIR . 'assets/css/admin.css';
+		$js  = SITECARRY_PLUGIN_DIR . 'assets/js/admin.js';
+
+		wp_enqueue_style(
+			'sitecarry-admin',
+			SITECARRY_PLUGIN_URL . 'assets/css/admin.css',
+			array(),
+			file_exists( $css ) ? (string) filemtime( $css ) : SITECARRY_VERSION
+		);
+
+		wp_enqueue_script(
+			'sitecarry-admin',
+			SITECARRY_PLUGIN_URL . 'assets/js/admin.js',
+			array(),
+			file_exists( $js ) ? (string) filemtime( $js ) : SITECARRY_VERSION,
+			true
+		);
+
+		wp_localize_script(
+			'sitecarry-admin',
+			'sitecarryData',
+			array(
+				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				'nonce'   => wp_create_nonce( self::NONCE ),
+				// Lets the screen re-attach to a backup that is already running, which
+				// is what makes "you can close this tab" actually true.
+				'running' => $this->running_job_id(),
+				'i18n'    => array(
+					'starting'  => __( 'Starting…', 'sitecarry' ),
+					'failed'    => __( 'Backup failed', 'sitecarry' ),
+					'done'      => __( 'Backup complete', 'sitecarry' ),
+					'confirm'   => __( 'Delete this backup permanently?', 'sitecarry' ),
+					'network'   => __( 'Lost contact with the server. The backup may still be resumable — reload and try again.', 'sitecarry' ),
+					'unattended' => __( 'Running in the background — you can close this tab.', 'sitecarry' ),
+					'attended'  => __( 'Keep this tab open until the backup finishes.', 'sitecarry' ),
+					'testing'    => __( 'Testing…', 'sitecarry' ),
+					'rehearsing' => __( 'Starting the rehearsal…', 'sitecarry' ),
+					'found'     => __( 'files found', 'sitecarry' ),
+					'stop'      => __( "Stop this backup and delete what it has built so far?\n\nA half-finished package cannot be restored from, so nothing of value is lost — but the work done so far is.", 'sitecarry' ),
+					'stopped'   => __( 'Backup stopped', 'sitecarry' ),
+					'tookover'  => __( 'The server stopped working on its own, so this tab has taken over. Keep it open until the backup finishes.', 'sitecarry' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * The background job this screen should re-attach to.
+	 *
+	 * @return string Id of a backup currently running in the background, if any.
+	 */
+	private function running_job_id() {
+		$id  = Background::running_job_id();
+		$job = '' === $id ? null : Job::load( $id );
+
+		// Only a background job is worth re-attaching to; a browser-driven one died
+		// with the page that started it.
+		return $job && ! is_wp_error( $job ) && $job->get( 'background' ) ? $id : '';
+	}
+
+	/**
+	 * Rejects any request that is not an authenticated, intentional admin action.
+	 */
+	private function guard() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_send_json_error( array( 'message' => __( 'You are not allowed to manage backups.', 'sitecarry' ) ), 403 );
+		}
+
+		check_ajax_referer( self::NONCE, 'nonce' );
+	}
+
+	/**
+	 * Creates a job and returns its id.
+	 */
+	public function ajax_start() {
+		$this->guard();
+
+		// Where the site can call itself, the loopback chain does the work and the
+		// browser only watches — so closing the tab no longer stops the backup.
+		$background = Background::loopback_available();
+		$job        = Job::create( Plugin::default_options(), $background );
+
+		if ( is_wp_error( $job ) ) {
+			wp_send_json_error( array( 'message' => $job->get_error_message() ) );
+		}
+
+		if ( $background ) {
+			Background::kick( $job );
+		}
+
+		wp_send_json_success(
+			array(
+				'id'         => $job->id(),
+				'background' => $background,
+			)
+		);
+	}
+
+	/**
+	 * Reports a job's progress without advancing it.
+	 *
+	 * Used while a background job runs: the work is happening in another process,
+	 * so the browser must not also be ticking it.
+	 */
+	public function ajax_status() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id  = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$job = Job::load( $id );
+
+		if ( is_wp_error( $job ) ) {
+			wp_send_json_error( array( 'message' => $job->get_error_message() ) );
+		}
+
+		$runner = new Runner();
+
+		wp_send_json_success( $runner->progress( $job ) );
+	}
+
+	/**
+	 * Advances a job by one budgeted tick.
+	 */
+	public function ajax_tick() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id  = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$job = Job::load( $id );
+
+		if ( is_wp_error( $job ) ) {
+			wp_send_json_error( array( 'message' => $job->get_error_message() ) );
+		}
+
+		$runner = new Runner();
+
+		// The browser can end up driving a job the background chain also thinks it
+		// owns. Two writers on one state file lose work, so whoever holds the lock
+		// does the work and the other just reports.
+		if ( ! Background::acquire( $job->id() ) ) {
+			wp_send_json_success( $runner->progress( $job ) );
+		}
+
+		try {
+			$progress = $runner->tick( $job );
+		} finally {
+			Background::release( $job->id() );
+		}
+
+		wp_send_json_success( $progress );
+	}
+
+	/**
+	 * Stops a running backup and clears away what it had built.
+	 */
+	public function ajax_cancel() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+
+		if ( ! Paths::is_valid_job_id( $id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid backup id.', 'sitecarry' ) ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => 'stopped' === Job::cancel( $id )
+					? __( 'Backup stopped. The partial package has been removed.', 'sitecarry' )
+					// Something is mid-tick and owns the files; it checks between
+					// steps, so this resolves itself within a few seconds.
+					: __( 'Stopping — the server is finishing what it was in the middle of.', 'sitecarry' ),
+			)
+		);
+	}
+
+	/**
+	 * Deletes a package and everything belonging to it.
+	 */
+	public function ajax_delete() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+
+		if ( ! Paths::delete_job( $id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid backup id.', 'sitecarry' ) ) );
+		}
+
+		wp_send_json_success();
+	}
+
+	/**
+	 * Streams a package to the browser.
+	 *
+	 * Packages are never linked to directly: the storage folder holds a full copy
+	 * of the database, so every read goes through this capability check instead.
+	 */
+	public function download() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'You are not allowed to download backups.', 'sitecarry' ), 403 );
+		}
+
+		$id = isset( $_GET['id'] ) ? sanitize_text_field( wp_unslash( $_GET['id'] ) ) : '';
+
+		check_admin_referer( 'sitecarry_download_' . $id );
+
+		$path = Paths::job_file( $id, 'archive.zip' );
+
+		if ( is_wp_error( $path ) || ! is_readable( $path ) ) {
+			wp_die( esc_html__( 'That backup could not be found.', 'sitecarry' ), 404 );
+		}
+
+		nocache_headers();
+		header( 'Content-Type: application/zip' );
+		header( 'Content-Disposition: attachment; filename="sitecarry-' . $id . '.zip"' );
+		header( 'Content-Length: ' . filesize( $path ) );
+
+		// Buffers would try to hold a multi-gigabyte file in memory.
+		while ( ob_get_level() ) {
+			ob_end_clean();
+		}
+
+		readfile( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
+		exit;
+	}
+
+	/**
+	 * Proves the stored storage credentials can write and delete.
+	 *
+	 * Uses the saved settings rather than what is currently typed in the form, so
+	 * a pass here means the next backup will genuinely upload.
+	 */
+	public function ajax_test_storage() {
+		$this->guard();
+
+		if ( ! Storage::enabled() ) {
+			wp_send_json_error(
+				array( 'message' => __( 'Choose a destination and save the settings first.', 'sitecarry' ) )
+			);
+		}
+
+		$client = null;
+
+		try {
+			$client = Storage::client();
+			$client->test();
+		} catch ( \RuntimeException $e ) {
+			wp_send_json_error( array( 'message' => $e->getMessage() ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => sprintf(
+					/* translators: %s: destination name, e.g. "Amazon S3". */
+					__( 'Connected. Sitecarry can upload to and delete from %s.', 'sitecarry' ),
+					$client->label()
+				),
+			)
+		);
+	}
+
+	/**
+	 * Sends a sample notification using the saved settings.
+	 */
+	public function ajax_test_notify() {
+		$this->guard();
+
+		$notifier = new Notifier();
+		$result   = $notifier->send_test();
+
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+		}
+
+		wp_send_json_success(
+			array(
+				// wp_mail() returning true only means it was handed to the mailer, so
+				// promising delivery here would be a lie.
+				'message' => __( 'Test sent. If nothing arrives, the site cannot send mail — check with your host.', 'sitecarry' ),
+			)
+		);
+	}
+
+	/**
+	 * Checks a package, and everything it depends on, against its manifest.
+	 */
+	public function ajax_verify() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id     = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$result = Verifier::verify( $id );
+
+		if ( ! $result['ok'] ) {
+			$failed = array();
+
+			foreach ( $result['packages'] as $report ) {
+				foreach ( $report['checks'] as $check ) {
+					if ( ! $check['ok'] ) {
+						$failed[] = $check['label'] . ( '' !== $check['detail'] ? ' — ' . $check['detail'] : '' );
+					}
+				}
+			}
+
+			wp_send_json_error(
+				array( 'message' => $result['message'] . ' ' . implode( '; ', array_slice( $failed, 0, 4 ) ) )
+			);
+		}
+
+		wp_send_json_success( array( 'message' => $result['message'] ) );
+	}
+
+	/**
+	 * Starts a rehearsal, or advances one already running.
+	 *
+	 * One endpoint rather than two: the browser polls it until `done`, and a
+	 * rehearsal that was interrupted picks up from its state file on the next call
+	 * instead of starting the import again.
+	 */
+	public function ajax_rehearse() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$restart = ! empty( $_POST['restart'] );
+
+		if ( $restart ) {
+			$started = Rehearsal::start( $id );
+
+			if ( is_wp_error( $started ) ) {
+				wp_send_json_error( array( 'message' => $started->get_error_message() ) );
+			}
+		}
+
+		$progress = Rehearsal::tick( $id );
+
+		if ( is_wp_error( $progress ) ) {
+			wp_send_json_error( array( 'message' => $progress->get_error_message() ) );
+		}
+
+		if ( empty( $progress['done'] ) ) {
+			wp_send_json_success(
+				array(
+					'done'    => false,
+					'step'    => $progress['step'],
+					'message' => $this->rehearsal_step_label( $progress['step'] ),
+				)
+			);
+		}
+
+		$report = Rehearsal::report( $id );
+		$failed = array();
+
+		foreach ( (array) ( $report['levels'] ?? array() ) as $level ) {
+			if ( empty( $level['ok'] ) ) {
+				$failed[] = $level['detail'];
+			}
+		}
+
+		if ( empty( $report['passed'] ) ) {
+			wp_send_json_error(
+				array(
+					'done'    => true,
+					'message' => $failed
+						? implode( ' ', $failed )
+						: ( '' !== ( $report['fatal'] ?? '' ) ? $report['fatal'] : __( 'The rehearsal did not pass.', 'sitecarry' ) ),
+				)
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'done'    => true,
+				'message' => __( 'Restored on a scratch database. This package works.', 'sitecarry' ),
+			)
+		);
+	}
+
+	/**
+	 * The most recent rehearsal across the packages on this screen.
+	 *
+	 * @param string[] $ids Package ids, newest first.
+	 * @return array{when:int,passed:bool,id:string}|array Empty when none has run.
+	 */
+	private function latest_rehearsal( array $ids ) {
+		$latest = array();
+
+		foreach ( $ids as $id ) {
+			$report = Rehearsal::report( $id );
+
+			if ( ! $report || empty( $report['finished_at'] ) ) {
+				continue;
+			}
+
+			if ( ! $latest || $report['finished_at'] > $latest['when'] ) {
+				$latest = array(
+					'when'   => (int) $report['finished_at'],
+					'passed' => ! empty( $report['passed'] ),
+					'id'     => (string) $id,
+				);
+			}
+		}
+
+		return $latest;
+	}
+
+	/**
+	 * What to tell the operator a rehearsal is doing right now.
+	 *
+	 * @param string $step Rehearsal step name.
+	 * @return string What to show while it runs.
+	 */
+	private function rehearsal_step_label( $step ) {
+		$labels = array(
+			'verify'   => __( 'Checking the archive…', 'sitecarry' ),
+			'files'    => __( 'Decompressing every file…', 'sitecarry' ),
+			'database' => __( 'Importing the database…', 'sitecarry' ),
+			'rows'     => __( 'Counting rows…', 'sitecarry' ),
+			'probe'    => __( 'Testing a domain change…', 'sitecarry' ),
+			'usable'   => __( 'Checking the result would work as a site…', 'sitecarry' ),
+		);
+
+		return isset( $labels[ $step ] ) ? $labels[ $step ] : __( 'Rehearsing…', 'sitecarry' );
+	}
+
+	/**
+	 * Where finished packages are going, in one line.
+	 *
+	 * This is the strip that answers "is this site protected?", so every
+	 * destination has to be named. Saying "this server only" while packages are
+	 * going to Drive is worse than saying nothing at all.
+	 *
+	 * @param array $settings Stored settings.
+	 * @return string
+	 */
+	private function destination_label( array $settings ) {
+		// No "Uploaded to" prefix: the label above this value already reads STORED,
+		// and the two together wrapped onto a second line, which left the five items
+		// of the strip at different heights.
+		switch ( $settings['destination'] ) {
+			case 's3':
+				return '' !== $settings['s3_bucket'] ? $settings['s3_bucket'] : __( 'Amazon S3', 'sitecarry' );
+
+			case 'ftp':
+				return '' !== $settings['ftp_host'] ? $settings['ftp_host'] : __( 'FTP', 'sitecarry' );
+
+			case 'drive':
+				return __( 'Google Drive', 'sitecarry' );
+		}
+
+		return __( 'This server only', 'sitecarry' );
+	}
+	/**
+	 * Builds and sends the standalone restore installer for a package.
+	 */
+	public function download_installer() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'You are not allowed to download backups.', 'sitecarry' ), 403 );
+		}
+
+		$id = isset( $_GET['id'] ) ? sanitize_text_field( wp_unslash( $_GET['id'] ) ) : '';
+
+		check_admin_referer( 'sitecarry_installer_' . $id );
+
+		$source = Installer::build( $id );
+
+		if ( is_wp_error( $source ) ) {
+			wp_die( esc_html( $source->get_error_message() ), 500 );
+		}
+
+		// Held in memory and streamed straight to the browser. The installer is a
+		// program, so it is never written to this server's disk — not even for the
+		// moment a download takes, and not even inside the plugin's own folder.
+		$stream = fopen( 'php://temp', 'r+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- A memory stream, not a file on disk.
+
+		if ( false === $stream ) {
+			wp_die( esc_html__( 'The installer could not be prepared.', 'sitecarry' ), 500 );
+		}
+
+		fwrite( $stream, $source ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Writes into the memory stream opened above.
+		$bytes = ftell( $stream );
+		rewind( $stream );
+
+		nocache_headers();
+
+		// Sent as an opaque download, never as text/html: this file must arrive on
+		// the target server intact, and must never be rendered by this one.
+		header( 'Content-Type: application/octet-stream' );
+		header( 'Content-Disposition: attachment; filename="installer.php"' );
+		header( 'Content-Length: ' . (int) $bytes );
+
+		while ( ob_get_level() ) {
+			ob_end_clean();
+		}
+
+		fpassthru( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fpassthru -- Sends the memory stream as the download body; echoing it instead would be unescaped output of a PHP file.
+		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes the memory stream opened above.
+		exit;
+	}
+
+	/**
+	 * Whether this request is the redirect that follows a settings save.
+	 *
+	 * @return bool Whether a save just redirected back here.
+	 */
+	private function just_saved() {
+		return isset( $_GET['sitecarry-saved'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	}
+
+	/**
+	 * Backups: create one, see what exists, restore.
+	 */
+	public function render_backups() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+
+		$packages = Chain::manifests();
+		$secrets  = array();
+
+		foreach ( array_keys( $packages ) as $id ) {
+			$secrets[ $id ] = Secret::read( $id );
+		}
+
+		$settings = Settings::all();
+		$next_run = Schedule::next_run();
+		$newest   = $packages ? reset( $packages ) : array();
+
+		// The one thing this screen has to answer before anything else: is this site
+		// actually protected right now?
+		$status = array(
+			'last'        => isset( $newest['created_at'] ) ? strtotime( (string) $newest['created_at'] ) : 0,
+			'count'       => count( $packages ),
+			'next'        => $next_run,
+			'destination' => $this->destination_label( $settings ),
+			'notify'      => 'never' === $settings['notify']
+				? __( 'No notifications', 'sitecarry' )
+				: ( 'always' === $settings['notify'] ? __( 'Every backup', 'sitecarry' ) : __( 'On failure', 'sitecarry' ) ),
+			// Which package was proven, not only when. "Rehearsed 3 days ago" would
+			// be true and still imply something about packages never tested.
+			'rehearsal'   => $this->latest_rehearsal( array_keys( $packages ) ),
+		);
+
+		// Empty on every ordinary site. On one whose database this plugin cannot
+		// export into a restorable package, it is what the screen says instead.
+		$database_problem = Plugin::database_problem();
+
+		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-backups.php';
+	}
+
+	/**
+	 * Settings: when backups run and what goes in them.
+	 */
+	public function render_settings() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+
+		$settings = Settings::all();
+		$saved    = $this->just_saved();
+		$next_run = Schedule::next_run();
+
+		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-settings.php';
+	}
+
+	/**
+	 * Storage: where finished packages are sent.
+	 */
+	public function render_storage() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+
+		// Runs before the settings are read, because a successful handshake stores a
+		// refresh token and redirects.
+		$drive_error = $this->complete_drive();
+		$settings    = Settings::all();
+		$saved       = $this->just_saved();
+
+		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-storage.php';
+	}
+
+	/**
+	 * Notifications: who hears about it.
+	 */
+	public function render_notifications() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+
+		$settings = Settings::all();
+		$saved    = $this->just_saved();
+
+		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-notifications.php';
+	}
+}
