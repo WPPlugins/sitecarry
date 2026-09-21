@@ -45,7 +45,12 @@ final class Paths {
 	public static function storage_dir() {
 		$uploads = wp_upload_dir( null, false );
 
-		return trailingslashit( $uploads['basedir'] ) . 'sitecarry/';
+		// Normalised exactly like site_root(). On Windows the uploads folder comes back
+		// with backslashes while ABSPATH-based paths use forward ones; compared as they
+		// arrive, the two never match — and the scan, which skips this folder by
+		// comparing it with the site root, would archive every earlier package (and
+		// its passphrase file) into the next one.
+		return trailingslashit( wp_normalize_path( $uploads['basedir'] ) ) . 'sitecarry/';
 	}
 
 	/**
@@ -61,7 +66,7 @@ final class Paths {
 	 * @return string ABSPATH normalised to forward slashes, with a trailing slash.
 	 */
 	public static function site_root() {
-		return trailingslashit( str_replace( '\\', '/', ABSPATH ) );
+		return trailingslashit( wp_normalize_path( ABSPATH ) );
 	}
 
 	/**

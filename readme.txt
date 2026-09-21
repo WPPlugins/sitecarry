@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.31.0
+Stable tag: 1.31.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -362,6 +362,13 @@ Screenshots, what is inside, the release history and answers to setup questions 
 4. Being told when a backup fails, by email or into Slack or Discord.
 
 == Changelog ==
+
+= 1.31.1 =
+* Fixed on Windows servers: each backup included every earlier package, and its
+  passphrase file, so packages doubled in size with every run. Windows reports the
+  uploads folder with backslashes, so the check that skips Sitecarry's own folder
+  never matched. Both paths are now normalised the way WordPress does it. Linux and
+  macOS servers were not affected.
 
 = 1.31.0 =
 * Sitecarry now says so plainly on a site whose database it cannot export into a
