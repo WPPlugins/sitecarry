@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.31.2
+Stable tag: 1.32.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -362,6 +362,11 @@ Screenshots, what is inside, the release history and answers to setup questions 
 4. Being told when a backup fails, by email or into Slack or Discord.
 
 == Changelog ==
+
+= 1.32.0 =
+* The activity history can now be cleared, from a link in that card. Useful when a
+  site changes hands, or when the failures in it were all yours from testing. The
+  packages themselves are untouched — only the record of what has happened.
 
 = 1.31.2 =
 * Fixed: on sites large enough that a backup runs in more than one pass, the

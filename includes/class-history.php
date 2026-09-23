@@ -56,6 +56,29 @@ final class History {
 	}
 
 	/**
+	 * Forgets everything recorded so far.
+	 *
+	 * The log outlives the packages it describes, which is the point of it — but a
+	 * site handed to someone else, or one whose failures were all a test, should be
+	 * able to start its record clean. Packages are not touched.
+	 *
+	 * @return bool Whether the log is gone.
+	 */
+	public static function clear() {
+		$path = self::path();
+
+		if ( ! file_exists( $path ) ) {
+			return true;
+		}
+
+		wp_delete_file( $path );
+
+		clearstatcache( true, $path );
+
+		return ! file_exists( $path );
+	}
+
+	/**
 	 * A backup that finished.
 	 *
 	 * @param Job $job Finished job.

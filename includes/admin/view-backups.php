@@ -437,6 +437,9 @@ $dot = '<span class="sitecarry-dot" aria-hidden="true"></span>';
 					);
 					?>
 				</span>
+				<button type="button" class="button-link sitecarry-forget" id="sitecarry-forget">
+					<?php esc_html_e( 'Clear history', 'sitecarry' ); ?>
+				</button>
 			</header>
 
 			<ol class="sitecarry-timeline sitecarry-log">

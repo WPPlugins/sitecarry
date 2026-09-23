@@ -93,6 +93,17 @@
 	font-size: 13px;
 }
 
+/* Sits after the summary line, quiet enough not to compete with it. */
+.sitecarry-forget {
+	color: var( --scy-muted );
+	font-size: 13px;
+}
+
+.sitecarry-forget:hover,
+.sitecarry-forget:focus {
+	color: var( --scy-bad, #b32d2e );
+}
+
 .sitecarry-count {
 	background: var( --scy-rule-soft );
 	border-radius: 999px;

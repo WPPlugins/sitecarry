@@ -464,6 +464,27 @@
 			open.open = false;
 		} );
 	} );
+	var forget = document.getElementById( 'sitecarry-forget' );
+
+	if ( forget ) {
+		forget.addEventListener( 'click', function () {
+			if ( ! window.confirm( data.i18n.forget ) ) {
+				return;
+			}
+
+			forget.disabled = true;
+
+			post( 'clear_history', {} )
+				.then( function () {
+					window.location.reload();
+				} )
+				.catch( function ( error ) {
+					showError( error.message );
+					forget.disabled = false;
+				} );
+		} );
+	}
+
 	wireTest( 'sitecarry-test-storage', 'sitecarry-test-result', 'test_storage' );
 	wireTest( 'sitecarry-test-notify', 'sitecarry-notify-result', 'test_notify' );
 

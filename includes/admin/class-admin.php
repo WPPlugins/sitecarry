@@ -8,6 +8,7 @@
 namespace Dotance\Sitecarry\Admin;
 
 use Dotance\Sitecarry\Chain;
+use Dotance\Sitecarry\History;
 use Dotance\Sitecarry\Installer;
 use Dotance\Sitecarry\Job;
 use Dotance\Sitecarry\Notifier;
@@ -73,6 +74,7 @@ final class Admin {
 		add_action( 'wp_ajax_sitecarry_test_notify', array( $this, 'ajax_test_notify' ) );
 		add_action( 'wp_ajax_sitecarry_verify', array( $this, 'ajax_verify' ) );
 		add_action( 'wp_ajax_sitecarry_rehearse', array( $this, 'ajax_rehearse' ) );
+		add_action( 'wp_ajax_sitecarry_clear_history', array( $this, 'ajax_clear_history' ) );
 		add_action( 'admin_post_sitecarry_download', array( $this, 'download' ) );
 		add_action( 'admin_post_sitecarry_installer', array( $this, 'download_installer' ) );
 		add_action( 'admin_post_sitecarry_settings', array( $this, 'save_settings' ) );
@@ -328,6 +330,9 @@ final class Admin {
 					'failed'    => __( 'Backup failed', 'sitecarry' ),
 					'done'      => __( 'Backup complete', 'sitecarry' ),
 					'confirm'   => __( 'Delete this backup permanently?', 'sitecarry' ),
+					'forget'    => __( "Clear the activity history?
+
+The backups themselves are not touched — only the record of what has happened.", 'sitecarry' ),
 					'network'   => __( 'Lost contact with the server. The backup may still be resumable — reload and try again.', 'sitecarry' ),
 					'unattended' => __( 'Running in the background — you can close this tab.', 'sitecarry' ),
 					'attended'  => __( 'Keep this tab open until the backup finishes.', 'sitecarry' ),
@@ -475,6 +480,19 @@ final class Admin {
 	/**
 	 * Deletes a package and everything belonging to it.
 	 */
+	/**
+	 * Empties the activity log. The packages it describes are left alone.
+	 */
+	public function ajax_clear_history() {
+		$this->guard();
+
+		if ( ! History::clear() ) {
+			wp_send_json_error( array( 'message' => __( 'The activity history could not be cleared.', 'sitecarry' ) ) );
+		}
+
+		wp_send_json_success();
+	}
+
 	public function ajax_delete() {
 		$this->guard();
 
