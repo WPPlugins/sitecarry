@@ -169,6 +169,12 @@ final class Zip {
 		// offset — cannot be continued without building over a hole of nothing. That
 		// is a silently corrupt package, so fail loudly and let the job error and
 		// restart from scratch instead.
+		// Both files are written through handles this class holds open, and PHP's
+		// stat cache does not follow those writes. Every size read here asks the
+		// filesystem again.
+		clearstatcache( true, $this->path );
+		clearstatcache( true, $this->directory_path );
+
 		if ( ! $fresh && ( ! file_exists( $this->path ) || (int) filesize( $this->path ) < $offset ) ) {
 			throw new \RuntimeException( __( 'The package archive went missing or was truncated mid-build; the backup cannot be resumed.', 'sitecarry' ) );
 		}
@@ -206,6 +212,8 @@ final class Zip {
 
 			return;
 		}
+
+		clearstatcache( true, $this->directory_path );
 
 		if ( (int) filesize( $this->directory_path ) > $length ) {
 			$handle = fopen( $this->directory_path, 'r+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
@@ -520,7 +528,15 @@ final class Zip {
 
 		$start   = (int) $this->state['offset'];
 		$entries = (int) $this->state['entries'];
-		$size    = file_exists( $this->directory_path ) ? (int) filesize( $this->directory_path ) : 0;
+
+		// The index's length comes from the running total this class keeps, never from
+		// a stat of the file.
+		// PHP caches stat results per path, and nothing here invalidates that cache:
+		// a tick that stat'ed cd.bin on resume and then appended more records would
+		// read back the pre-append length, write it into the end-of-central-directory
+		// record, and produce an archive every zip reader rejects as inconsistent.
+		// It only ever happened on sites big enough to need more than one tick.
+		$size = (int) $this->state['cd'];
 
 		if ( $size > 0 ) {
 			$directory = fopen( $this->directory_path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
@@ -530,15 +546,21 @@ final class Zip {
 			}
 
 			// Streamed rather than read whole: the directory for a large site is
-			// several megabytes, and there is no reason to hold it.
-			while ( ! feof( $directory ) ) {
-				$chunk = fread( $directory, self::READ_CHUNK ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Streams the archive in fixed chunks; WP_Filesystem has no streaming read and would load the whole file into memory.
+			// several megabytes, and there is no reason to hold it. Exactly $size
+			// bytes are copied, so what the end record claims and what was written
+			// cannot drift apart.
+			$remaining = $size;
+
+			while ( $remaining > 0 ) {
+				$chunk = fread( $directory, (int) min( self::READ_CHUNK, $remaining ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Streams the archive in fixed chunks; WP_Filesystem has no streaming read and would load the whole file into memory.
 
 				if ( false === $chunk || '' === $chunk ) {
-					break;
+					throw new \RuntimeException( __( 'The package index is shorter than the backup recorded; the archive cannot be closed safely.', 'sitecarry' ) );
 				}
 
 				$this->put( $chunk );
+
+				$remaining -= strlen( $chunk );
 			}
 
 			fclose( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose

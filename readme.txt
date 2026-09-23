@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.31.1
+Stable tag: 1.31.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -362,6 +362,15 @@ Screenshots, what is inside, the release history and answers to setup questions 
 4. Being told when a backup fails, by email or into Slack or Discord.
 
 == Changelog ==
+
+= 1.31.2 =
+* Fixed: on sites large enough that a backup runs in more than one pass, the
+  finished archive could be written with an index length that was short by the
+  last few entries, and no zip reader would open it — "zip error 21". The length
+  now comes from the running total the packer keeps rather than from the
+  filesystem, whose answer can lag behind on some hosts. Verify and rehearse
+  caught this every time; existing packages that fail to verify should be
+  replaced with a fresh backup.
 
 = 1.31.1 =
 * Fixed on Windows servers: each backup included every earlier package, and its
