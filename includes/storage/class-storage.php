@@ -142,6 +142,10 @@ final class Storage {
 
 			case 'drive':
 				return array(
+					// In quick mode the client id and secret stay on the broker, which is the
+					// only thing that can turn a refresh token into an access token.
+					'token_endpoint' => 'quick' === (string) $settings['drive_mode'] ? \Dotance\Sitecarry\Connect::TOKEN_URL : '',
+					'site_url'      => home_url( '/' ),
 					'client_id'     => (string) $settings['drive_client_id'],
 					'client_secret' => defined( 'SITECARRY_DRIVE_SECRET' ) ? SITECARRY_DRIVE_SECRET : (string) $settings['drive_client_secret'],
 					'refresh_token' => (string) $settings['drive_refresh_token'],

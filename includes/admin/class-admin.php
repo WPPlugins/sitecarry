@@ -8,6 +8,7 @@
 namespace Dotance\Sitecarry\Admin;
 
 use Dotance\Sitecarry\Chain;
+use Dotance\Sitecarry\Connect;
 use Dotance\Sitecarry\History;
 use Dotance\Sitecarry\Installer;
 use Dotance\Sitecarry\Job;
@@ -79,6 +80,7 @@ final class Admin {
 		add_action( 'admin_post_sitecarry_installer', array( $this, 'download_installer' ) );
 		add_action( 'admin_post_sitecarry_settings', array( $this, 'save_settings' ) );
 		add_action( 'admin_post_sitecarry_drive_connect', array( $this, 'drive_connect' ) );
+		add_action( 'admin_post_sitecarry_drive_quick', array( $this, 'drive_quick' ) );
 		add_action( 'admin_post_sitecarry_drive_disconnect', array( $this, 'drive_disconnect' ) );
 	}
 
@@ -122,6 +124,25 @@ final class Admin {
 	}
 
 	/**
+	 * Sends the operator to dotance.com, which lends them its Google app.
+	 *
+	 * Nothing is stored yet: the broker hands the token back to this site through a
+	 * one-time code, which the next screen load collects server to server.
+	 */
+	public function drive_quick() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'You are not allowed to change these settings.', 'sitecarry' ), 403 );
+		}
+
+		check_admin_referer( 'sitecarry_drive_quick' );
+
+		wp_redirect( // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- the connection service is not a local URL.
+			Connect::start_url( self::drive_redirect(), wp_create_nonce( 'sitecarry_drive_state' ) )
+		);
+		exit;
+	}
+
+	/**
 	 * Forgets the stored Google connection.
 	 */
 	public function drive_disconnect() {
@@ -131,8 +152,9 @@ final class Admin {
 
 		check_admin_referer( 'sitecarry_drive_disconnect' );
 
-		$settings                          = Settings::all();
-		$settings['drive_refresh_token']   = '';
+		$settings                        = Settings::all();
+		$settings['drive_refresh_token'] = '';
+		$settings['drive_mode']          = 'own';
 
 		update_option( Settings::OPTION, $settings );
 
@@ -145,6 +167,41 @@ final class Admin {
 	 *
 	 * @return string An error to show, or an empty string.
 	 */
+	private function complete_quick_connect() {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- the state parameter is the nonce, checked below.
+		if ( ! isset( $_GET['sitecarry-connect'] ) ) {
+			return isset( $_GET['sitecarry-connect-error'] )
+				? __( 'Google did not complete the connection. Start it again, or connect with your own Google app.', 'sitecarry' )
+				: '';
+		}
+
+		$claim = sanitize_text_field( wp_unslash( $_GET['sitecarry-connect'] ) );
+		$state = isset( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		if ( ! wp_verify_nonce( $state, 'sitecarry_drive_state' ) ) {
+			return __( 'That response did not match this site. Start the connection again.', 'sitecarry' );
+		}
+
+		$token = Connect::claim( $claim );
+
+		if ( is_wp_error( $token ) ) {
+			return $token->get_error_message();
+		}
+
+		$settings                        = Settings::all();
+		$settings['drive_refresh_token'] = $token;
+		$settings['drive_mode']          = 'quick';
+		$settings['destination']         = 'drive';
+
+		update_option( Settings::OPTION, $settings );
+
+		// The one-time code leaves the address bar, so a reload cannot fail on a code
+		// that has already been spent.
+		wp_safe_redirect( add_query_arg( 'sitecarry-saved', '1', admin_url( 'admin.php?page=sitecarry-storage' ) ) );
+		exit;
+	}
+
 	private function complete_drive() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- the state parameter is the nonce, checked below.
 		if ( ! isset( $_GET['code'] ) || ! isset( $_GET['state'] ) ) {
@@ -889,9 +946,14 @@ The backups themselves are not touched — only the record of what has happened.
 			return;
 		}
 
-		// Runs before the settings are read, because a successful handshake stores a
-		// refresh token and redirects.
-		$drive_error = $this->complete_drive();
+		// Both run before the settings are read, because a successful handshake stores
+		// a refresh token and redirects.
+		$drive_error = $this->complete_quick_connect();
+
+		if ( '' === $drive_error ) {
+			$drive_error = $this->complete_drive();
+		}
+
 		$settings    = Settings::all();
 		$saved       = $this->just_saved();
 

@@ -65,10 +65,14 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 	public function __construct( array $config ) {
 		$this->config = array_merge(
 			array(
-				'client_id'     => '',
-				'client_secret' => '',
-				'refresh_token' => '',
-				'folder'        => '',
+				'client_id'      => '',
+				'client_secret'  => '',
+				'refresh_token'  => '',
+				'folder'         => '',
+				// Set when this site borrowed someone else's Google app: the secret it
+				// would need is not here, so access tokens are fetched from there.
+				'token_endpoint' => '',
+				'site_url'       => '',
 			),
 			$config
 		);
@@ -172,6 +176,10 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 			throw new RuntimeException( 'Google Drive is not connected.' );
 		}
 
+		if ( '' !== $this->config['token_endpoint'] ) {
+			return $this->borrowed_token();
+		}
+
 		$response = Sitecarry_Http::request(
 			'POST',
 			self::TOKEN_URL,
@@ -191,6 +199,43 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 		if ( empty( $data['access_token'] ) ) {
 			throw new RuntimeException(
 				'Google refused the stored connection (' . self::error_message( $response['body'] ) . '). Reconnect Drive.'
+			);
+		}
+
+		$this->access_token = (string) $data['access_token'];
+
+		return $this->access_token;
+	}
+
+	/**
+	 * Asks the broker for an access token.
+	 *
+	 * Only a Google client secret can turn a refresh token into an access token, and
+	 * a plugin is the last place to keep one — so a site that connected the quick way
+	 * asks the server that holds it. The archives never go that way: they are uploaded
+	 * straight from this site to Drive.
+	 *
+	 * @return string
+	 * @throws RuntimeException When the broker or Google refuses.
+	 */
+	private function borrowed_token() {
+		$response = Sitecarry_Http::request(
+			'POST',
+			$this->config['token_endpoint'],
+			array( 'Content-Type' => 'application/x-www-form-urlencoded' ),
+			http_build_query(
+				array(
+					'refresh_token' => $this->config['refresh_token'],
+					'site'          => $this->config['site_url'],
+				)
+			)
+		);
+
+		$data = json_decode( $response['body'], true );
+
+		if ( empty( $data['access_token'] ) ) {
+			throw new RuntimeException(
+				'The Google connection could not be refreshed (' . self::error_message( $response['body'] ) . '). Reconnect Drive, or connect with your own Google app.'
 			);
 		}
 

@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.32.0
+Stable tag: 1.33.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,7 +30,9 @@ rolling a site back.
   keys and salts stay on the server; the restore writes that file itself
 * Scheduled backups — hourly, twice daily, daily or weekly, with retention
 * Optional incremental file backups, with automatic full backups in between
-* Upload to Amazon S3, any S3-compatible storage, FTP or Google Drive
+* Upload to Amazon S3, any S3-compatible storage, FTP or Google Drive — Drive
+  connects in one click, or with a Google app of your own if you would rather keep
+  the plugin's author out of it entirely
 * Restore straight from storage when the archives are no longer on the server
 * Email or Slack/Discord notification when a backup fails
 * Verify that a package is intact, from the admin or WP-CLI
@@ -108,6 +110,22 @@ Sitecarry to files it created itself.
 * Service: Google Drive API, provided by Google (`googleapis.com`, `accounts.google.com`)
 * Terms of service: [https://policies.google.com/terms](https://policies.google.com/terms) and [https://developers.google.com/terms](https://developers.google.com/terms)
 * Privacy policy: [https://policies.google.com/privacy](https://policies.google.com/privacy)
+
+**dotance.com — only if you choose "Connect with Google"** — Google Drive needs an
+OAuth app, and this is the one Sitecarry lends you so connecting takes a click
+instead of ten minutes in the Google console. When you press that button your
+browser goes to `https://dotance.com/wp-json/dotance/v1/google/start`, on to
+Google's own consent screen, and back; your site then collects the resulting
+permission from `.../google/claim`, and asks `.../google/token` for a fresh
+access token about once an hour while a backup runs. What is sent: your site's
+address, and the permission Google issued for the Drive you approved. What is
+never sent: your backups — they upload from your server straight to Google — and
+no credentials of any other kind. Choose "Use my own Google app" instead and
+nothing touches dotance.com at all.
+
+* Service: Dotance (`dotance.com`), the plugin's author
+* Terms of service: [https://dotance.com/terms/](https://dotance.com/terms/)
+* Privacy policy: [https://dotance.com/privacy-policy/](https://dotance.com/privacy-policy/)
 
 **Slack, Discord, or any incoming webhook** — used only when you enter a webhook URL
 on the Notifications screen. Sitecarry posts a short message to that URL when a
@@ -302,6 +320,21 @@ restore installer connects through mysqli, so a package taken on SQLite could no
 restored. On such a site — WordPress Playground, or the SQLite database integration
 plugin — the Backups screen says so and the button is disabled.
 
+= What happens when I press "Connect with Google"? =
+
+Google asks whether you allow Sitecarry to keep files in your Drive, and the
+permission it issues is handed to your site through dotance.com, which is where
+the Google app being borrowed lives. After that your backups upload from your
+server straight to Google; dotance.com only turns that permission into a fresh
+access token roughly once an hour, because only it holds the app's secret.
+
+If you would rather have nobody in the middle, open "Use my own Google app" on
+the Storage screen and create an OAuth client of your own — about ten minutes,
+once, and then the plugin talks only to Google.
+
+Sitecarry asks for the narrowest Drive scope that exists: it can see the files it
+created itself and nothing else in your Drive.
+
 = Is wp-config.php inside the package? =
 
 No, and deliberately. It holds your database password and the eight authentication
@@ -362,6 +395,13 @@ Screenshots, what is inside, the release history and answers to setup questions 
 4. Being told when a backup fails, by email or into Slack or Discord.
 
 == Changelog ==
+
+= 1.33.0 =
+* Google Drive connects in one click. Creating a Google app of your own is still
+  there, and still the option that keeps everyone else out of it — but if you were
+  never going to do that, press Connect with Google and approve it at Google. Your
+  backups upload from your server straight to Drive either way; what passes through
+  dotance.com is the approval, and a token refresh about once an hour.
 
 = 1.32.0 =
 * The activity history can now be cleared, from a link in that card. Useful when a

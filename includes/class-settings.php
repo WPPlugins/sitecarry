@@ -58,6 +58,7 @@ final class Settings {
 			'ftp_ssl',
 			'ftp_passive',
 			'drive_client_id',
+			'drive_mode',
 			'drive_client_secret',
 			'drive_refresh_token',
 			'drive_folder',
@@ -106,6 +107,9 @@ final class Settings {
 			// Almost every server behind a firewall needs passive mode, and the
 			// failure without it is a login that works and a transfer that hangs.
 			'ftp_passive'     => true,
+			// 'own' is an OAuth client the site owner created; 'quick' borrows the one
+			// dotance.com lends, so connecting is a single click.
+			'drive_mode'          => 'own',
 			'drive_client_id'     => '',
 			'drive_client_secret' => '',
 			'drive_refresh_token' => '',
@@ -276,6 +280,9 @@ final class Settings {
 			'ftp_path'        => isset( $raw['ftp_path'] ) ? trim( str_replace( '\\', '/', (string) $raw['ftp_path'] ), '/ ' ) : '',
 			'ftp_ssl'         => ! empty( $raw['ftp_ssl'] ),
 			'ftp_passive'     => ! empty( $raw['ftp_passive'] ),
+			'drive_mode'          => in_array( isset( $raw['drive_mode'] ) ? $raw['drive_mode'] : '', array( 'own', 'quick' ), true )
+				? (string) $raw['drive_mode']
+				: (string) $existing['drive_mode'],
 			'drive_client_id'     => isset( $raw['drive_client_id'] ) ? trim( (string) $raw['drive_client_id'] ) : '',
 			'drive_client_secret' => $keep( 'drive_client_secret' ),
 			// Never rendered and never submitted: it arrives from the OAuth

@@ -290,10 +290,26 @@ $hidden = static function ( $applies ) use ( $chosen ) {
 		<div class="sitecarry-destination sitecarry-card" data-destination="drive"<?php echo esc_attr( $hidden( 'drive' ) ); ?>>
 			<h3><?php esc_html_e( 'Google Drive', 'sitecarry' ); ?></h3>
 			<p class="description">
-				<?php esc_html_e( 'Drive has no static keys, so this needs an OAuth client of your own. Other plugins hide that by routing authorisation through their own servers, which puts someone else permanently in the path of your backups. This is more work once, and nothing of yours passes through anyone else.', 'sitecarry' ); ?>
+				<?php esc_html_e( 'Drive has no static keys, so connecting needs a Google app. Either borrow ours and be done in a click, or make your own in about ten minutes and keep every part of this between you and Google.', 'sitecarry' ); ?>
 			</p>
-			<details class="sitecarry-guide" <?php echo $connected ? '' : 'open'; ?>>
-				<summary><?php esc_html_e( 'How to set this up (about 10 minutes, once)', 'sitecarry' ); ?></summary>
+
+			<?php if ( ! $connected ) : ?>
+				<div class="sitecarry-connect-choice">
+					<p>
+						<a class="button button-primary" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=sitecarry_drive_quick' ), 'sitecarry_drive_quick' ) ); ?>">
+							<?php esc_html_e( 'Connect with Google', 'sitecarry' ); ?>
+						</a>
+					</p>
+					<p class="description">
+						<?php esc_html_e( 'The quick way: you approve it at Google, and dotance.com hands the permission back to this site. Your backups still go straight from here to your Drive — what passes through dotance.com is the approval, and a token refresh once an hour. Nothing else, and never a backup.', 'sitecarry' ); ?>
+					</p>
+					<p class="description">
+						<?php esc_html_e( 'Prefer nothing of yours touching anyone else? Use your own Google app below instead.', 'sitecarry' ); ?>
+					</p>
+				</div>
+			<?php endif; ?>
+			<details class="sitecarry-guide">
+				<summary><?php esc_html_e( 'Use my own Google app instead (about 10 minutes, once)', 'sitecarry' ); ?></summary>
 
 				<p class="description">
 					<?php esc_html_e( 'Everything happens at console.cloud.google.com, signed in as the Google account whose Drive you want the backups in.', 'sitecarry' ); ?>
@@ -365,7 +381,15 @@ $hidden = static function ( $applies ) use ( $chosen ) {
 					<th scope="row"><?php esc_html_e( 'Connection', 'sitecarry' ); ?></th>
 					<td>
 						<?php if ( $connected ) : ?>
-							<p><strong class="sitecarry-connected"><?php esc_html_e( 'Connected to Google Drive.', 'sitecarry' ); ?></strong></p>
+							<p><strong class="sitecarry-connected">
+								<?php
+								echo esc_html(
+									'quick' === (string) $settings['drive_mode']
+										? __( 'Connected to Google Drive, using the app dotance.com lends.', 'sitecarry' )
+										: __( 'Connected to Google Drive, using your own Google app.', 'sitecarry' )
+								);
+								?>
+							</strong></p>
 							<a class="button" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=sitecarry_drive_disconnect' ), 'sitecarry_drive_disconnect' ) ); ?>">
 								<?php esc_html_e( 'Disconnect', 'sitecarry' ); ?>
 							</a>
