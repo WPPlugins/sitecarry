@@ -163,7 +163,7 @@ $dot = '<span class="sitecarry-dot" aria-hidden="true"></span>';
 				<?php endif; ?>
 			</h2>
 			<?php if ( $packages ) : ?>
-				<span class="sitecarry-card-meta"><?php esc_html_e( 'Newest first. Get installer is what a restore starts with; everything else is under More.', 'sitecarry' ); ?></span>
+				<span class="sitecarry-card-meta"><?php esc_html_e( 'Newest first. Restore puts this site back; the installer is for moving it somewhere else.', 'sitecarry' ); ?></span>
 			<?php endif; ?>
 		</header>
 
@@ -331,7 +331,18 @@ $dot = '<span class="sitecarry-dot" aria-hidden="true"></span>';
 				?>
 				<div class="sitecarry-package-actions">
 					<div class="sitecarry-actions">
-						<a class="button button-primary" href="<?php echo esc_url( $installer ); ?>">
+						<?php
+						// Restoring onto this site happens here; moving to another server
+						// still needs the installer, which is one step further in.
+						if ( 'incremental' !== $package_type ) :
+							?>
+						<button type="button" class="button button-primary sitecarry-restore" data-id="<?php echo esc_attr( $package_id ); ?>"
+							data-when="<?php echo esc_attr( $stamp ? wp_date( $format, $stamp ) : $package_id ); ?>">
+							<?php esc_html_e( 'Restore this site', 'sitecarry' ); ?>
+						</button>
+						<?php endif; ?>
+
+						<a class="button<?php echo 'incremental' === $package_type ? ' button-primary' : ''; ?>" href="<?php echo esc_url( $installer ); ?>">
 							<?php esc_html_e( 'Get installer', 'sitecarry' ); ?>
 						</a>
 
@@ -371,6 +382,15 @@ $dot = '<span class="sitecarry-dot" aria-hidden="true"></span>';
 			</li>
 		<?php endforeach; ?>
 		</ul>
+
+		<?php
+		// A restore replaces the site under the reader's feet, so it gets a panel of
+		// its own rather than the small line a verify writes into.
+		?>
+		<div class="sitecarry-restore-panel" id="sitecarry-restore-panel" hidden>
+			<p class="sitecarry-restore-step" id="sitecarry-restore-step" role="status" aria-live="polite"></p>
+			<ul class="sitecarry-restore-log" id="sitecarry-restore-log"></ul>
+		</div>
 	</section>
 
 	<?php

@@ -332,6 +332,78 @@
 	 * polls the same endpoint until it reports done, exactly as a backup does.
 	 */
 	document.addEventListener( 'click', function ( event ) {
+		var button = event.target.closest( '.sitecarry-restore' );
+
+		if ( ! button ) {
+			return;
+		}
+
+		var id    = button.dataset.id;
+		var panel = document.getElementById( 'sitecarry-restore-panel' );
+		var step  = document.getElementById( 'sitecarry-restore-step' );
+		var log   = document.getElementById( 'sitecarry-restore-log' );
+
+		button.disabled = true;
+
+		// Whatever would stop this is worth saying before the confirmation, not
+		// after someone has agreed to replace their site.
+		post( 'restore_check', { id: id } )
+			.then( function ( check ) {
+				if ( ! check.ok ) {
+					button.disabled = false;
+					showError( check.problems.join( ' ' ) );
+					return;
+				}
+
+				if ( ! window.confirm( data.i18n.restore.replace( '%s', button.dataset.when ) ) ) {
+					button.disabled = false;
+					return;
+				}
+
+				var safety = window.confirm( data.i18n.safety );
+
+				panel.hidden = false;
+				log.innerHTML = '';
+				step.textContent = data.i18n.restoring;
+				showError( '' );
+
+				function drive( start ) {
+					return post( 'restore', start ? { id: id, start: '1', safety: safety ? '1' : '' } : { id: id } )
+						.then( function ( state ) {
+							step.textContent = state.label;
+
+							log.innerHTML = '';
+
+							( state.log || [] ).forEach( function ( line ) {
+								var item = document.createElement( 'li' );
+								item.textContent = line;
+								log.appendChild( item );
+							} );
+
+							if ( ! state.done ) {
+								return drive( false );
+							}
+
+							step.textContent = data.i18n.restored;
+
+							// The page itself came from the site that has just been
+							// replaced, so nothing on it can be trusted any more.
+							window.setTimeout( function () {
+								window.location.reload();
+							}, 1500 );
+						} );
+				}
+
+				return drive( true );
+			} )
+			.catch( function ( error ) {
+				button.disabled = false;
+				step.textContent = '';
+				showError( error.message );
+			} );
+	} );
+
+	document.addEventListener( 'click', function ( event ) {
 		var button = event.target.closest( '.sitecarry-rehearse' );
 
 		if ( ! button ) {

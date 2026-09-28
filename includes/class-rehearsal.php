@@ -360,116 +360,34 @@ final class Rehearsal {
 	 * @return array
 	 */
 	private static function step_database( array $state, Budget $budget ) {
-		global $wpdb;
-
 		$path = Paths::job_file( $state['id'], 'archive.zip' );
-		$zip  = new \ZipArchive();
 
-		if ( is_wp_error( $path ) || true !== $zip->open( $path ) ) {
-			return self::record( $state, 'L3', false, __( 'The archive could not be opened.', 'sitecarry' ), 'done' );
+		if ( is_wp_error( $path ) ) {
+			return self::record( $state, 'L3', false, $path->get_error_message(), 'done' );
 		}
 
-		// Streamed straight out of the archive: unpacking it first would want disk
-		// the size of the whole database export, for no benefit.
-		$stream = $zip->getStream( 'database.sql' );
+		$cursor = array(
+			'offset'     => (int) $state['sql_offset'],
+			'statements' => (int) $state['statements'],
+		);
 
-		if ( ! $stream ) {
-			$zip->close();
+		$result = Sql_Import::tick( $path, $cursor, $budget, (string) $state['origin'], (string) $state['prefix'] );
 
-			return self::record( $state, 'L3', false, __( 'The archive holds no database export.', 'sitecarry' ), 'done' );
+		$state['sql_offset'] = $cursor['offset'];
+		$state['statements'] = $cursor['statements'];
+
+		if ( '' !== $result['error'] ) {
+			return self::record( $state, 'L3', false, $result['error'], 'done' );
 		}
 
-		if ( $state['sql_offset'] > 0 ) {
-			fseek( $stream, (int) $state['sql_offset'] );
-		}
-
-		// The export turns foreign key checks off in its first line. That is a
-		// session setting and this import spans requests, so by the second tick it
-		// is back on and a CREATE TABLE referencing a table the dump has not
-		// reached yet fails outright. Per tick is the only scope that covers it.
-		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 0' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
-
-		$reader = new \Sitecarry_Sql_Reader();
-		$from   = (string) $state['origin'];
-		$to     = (string) $state['prefix'];
-		$count  = (int) $state['statements'];
-		$done   = false;
-		$error  = '';
-
-		while ( '' === $error && ! $budget->expired() ) {
-			$line = fgets( $stream );
-
-			if ( false === $line ) {
-				foreach ( $reader->flush() as $statement ) {
-					$error = self::run( $wpdb, $statement, $from, $to );
-
-					if ( '' !== $error ) {
-						break;
-					}
-
-					++$count;
-				}
-
-				$done = '' === $error;
-				break;
-			}
-
-			if ( \Sitecarry_Sql_Reader::is_comment( $line ) ) {
-				continue;
-			}
-
-			foreach ( $reader->feed( $line ) as $statement ) {
-				$error = self::run( $wpdb, $statement, $from, $to );
-
-				if ( '' !== $error ) {
-					break;
-				}
-
-				++$count;
-			}
-		}
-
-		// Backed up to the start of any statement still buffered, so one split
-		// across ticks is re-read whole rather than losing its head.
-		$state['sql_offset'] = $done ? 0 : ( ftell( $stream ) - $reader->buffered() );
-		$state['statements'] = $count;
-
-		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-		$zip->close();
-
-		// Handed back as it was found: this is the live site's connection, and the
-		// rest of the request is nothing to do with the rehearsal.
-		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
-
-		if ( '' !== $error ) {
-			return self::record( $state, 'L3', false, $error, 'done' );
-		}
-
-		if ( ! $done ) {
+		if ( ! $result['done'] ) {
 			return $state;
 		}
 
-		// The prefix lives in the data as well as in the table names: the roles
-		// option and every capabilities key are named after it. A restore under a
-		// new prefix rewrites those, so a rehearsal must too — otherwise L6 would be
-		// reading a half-moved site and calling it broken.
-		// The same two updates the installer runs through Sitecarry_Prefix::data_updates().
-		if ( '' !== $from && $from !== $to ) {
-			$moved = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$wpdb->prepare( 'UPDATE %i SET option_name = %s WHERE option_name = %s', $to . 'options', $to . 'user_roles', $from . 'user_roles' )
-			);
-
-			// CONCAT plus SUBSTRING rather than REPLACE, so a prefix that also appears
-			// in the middle of a key is left where it is.
-			if ( false !== $moved ) {
-				$moved = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-					$wpdb->prepare( 'UPDATE %i SET meta_key = CONCAT( %s, SUBSTRING( meta_key, %d ) ) WHERE meta_key LIKE %s', $to . 'usermeta', $to, strlen( $from ) + 1, $wpdb->esc_like( $from ) . '%' )
-				);
-			}
-
-			if ( false === $moved ) {
-				return self::record( $state, 'L3', false, __( 'The imported tables could not be moved onto the rehearsal prefix.', 'sitecarry' ), 'done' );
-			}
+		// The prefix lives in the data as well as in the table names, so a set of
+		// tables that moved without it would read as a half-broken site to L6.
+		if ( ! Sql_Import::move_prefix_in_data( (string) $state['origin'], (string) $state['prefix'] ) ) {
+			return self::record( $state, 'L3', false, __( 'The imported tables could not be moved onto the rehearsal prefix.', 'sitecarry' ), 'done' );
 		}
 
 		return self::record(
@@ -479,12 +397,11 @@ final class Rehearsal {
 			sprintf(
 				/* translators: %s: number of SQL statements. */
 				__( '%s statements imported.', 'sitecarry' ),
-				number_format_i18n( $count )
+				number_format_i18n( $cursor['statements'] )
 			),
 			'rows'
 		);
 	}
-
 	/**
 	 * L4 — the imported tables hold the rows the manifest recorded.
 	 *
@@ -876,65 +793,6 @@ final class Rehearsal {
 		// class costs nothing here, because the question is only whether the value
 		// still parses, never what it turns into.
 		return false !== @unserialize( $value, array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- probing whether this parses is the entire check, and no class may be instantiated.
-	}
-
-	/**
-	 * Runs one statement, refusing anything that reaches outside the scratch prefix.
-	 *
-	 * This is the guard that matters. A dump is a file on disk and the rehearsal
-	 * feeds it to the live database, so every statement is proven to act on a table
-	 * this rehearsal owns *before* it runs, not after.
-	 *
-	 * @param \wpdb  $db        Database.
-	 * @param string $statement Statement from the dump.
-	 * @param string $from      Origin prefix.
-	 * @param string $to        Scratch prefix.
-	 * @return string Empty when the statement ran; an error message otherwise.
-	 */
-	private static function run( $db, $statement, $from, $to ) {
-		if ( '' === trim( $statement ) ) {
-			return '';
-		}
-
-		$statement = \Sitecarry_Prefix::retable( $statement, $from, $to );
-
-		if ( ! preg_match( '/^\s*(?:' . \Sitecarry_Prefix::HEADS . ')\s+`([^`]+)`/i', $statement, $m ) ) {
-			// Anything that is not a table statement — a SET, a stray blank — is
-			// skipped rather than trusted.
-			return '';
-		}
-
-		if ( 0 !== strpos( $m[1], $to ) ) {
-			return sprintf(
-				/* translators: %s: table name. */
-				__( 'Refusing to rehearse: a statement targets %s, which is outside the rehearsal tables.', 'sitecarry' ),
-				$m[1]
-			);
-		}
-
-		// A rehearsal shares one database with the live site, and InnoDB requires
-		// foreign key constraint names to be unique across the whole database — so
-		// importing a second copy of a table collides with the constraint the real
-		// one already has. The name is dropped and the server picks its own.
-		// Renaming instead would only move the problem: names are capped at 64
-		// characters, and a long one plus a prefix would fail the same way.
-		$statement = preg_replace( '/\bCONSTRAINT\s+`[^`]+`\s+(?=FOREIGN\s+KEY)/i', '', $statement );
-
-		$db->suppress_errors( true );
-		$result = $db->query( $statement ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- a statement from the package's own export, retargeted at the rehearsal prefix and proven above to stay inside it.
-		$error  = $db->last_error;
-		$db->suppress_errors( false );
-
-		if ( false === $result && '' !== $error ) {
-			return sprintf(
-				/* translators: 1: database error, 2: start of the statement. */
-				__( 'Import failed: %1$s — while running: %2$s', 'sitecarry' ),
-				$error,
-				substr( $statement, 0, 120 )
-			);
-		}
-
-		return '';
 	}
 
 	/**

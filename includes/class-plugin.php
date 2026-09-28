@@ -27,6 +27,8 @@ final class Plugin {
 		// rehearsal leaves scratch tables behind, and left alone they would end up
 		// inside every later backup.
 		add_action( Background::WATCHDOG, array( Rehearsal::class, 'sweep' ) );
+		// The tables a finished restore replaced, once they are old enough.
+		add_action( Background::WATCHDOG, array( Restore::class, 'sweep' ) );
 
 		// Always loaded: cron and the loopback runner are not admin requests, and a
 		// background backup has to keep going with nobody logged in.
@@ -42,6 +44,8 @@ final class Plugin {
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			\WP_CLI::add_command( 'sitecarry', Cli::class );
 		}
+
+		Restore::init();
 
 		if ( is_admin() ) {
 			new Admin\Admin();

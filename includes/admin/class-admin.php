@@ -18,6 +18,7 @@ use Dotance\Sitecarry\Plugin;
 use Dotance\Sitecarry\Runner;
 use Dotance\Sitecarry\Background;
 use Dotance\Sitecarry\Rehearsal;
+use Dotance\Sitecarry\Restore;
 use Dotance\Sitecarry\Rehearsal_Schedule;
 use Dotance\Sitecarry\Schedule;
 use Dotance\Sitecarry\Secret;
@@ -75,6 +76,8 @@ final class Admin {
 		add_action( 'wp_ajax_sitecarry_test_notify', array( $this, 'ajax_test_notify' ) );
 		add_action( 'wp_ajax_sitecarry_verify', array( $this, 'ajax_verify' ) );
 		add_action( 'wp_ajax_sitecarry_rehearse', array( $this, 'ajax_rehearse' ) );
+		add_action( 'wp_ajax_sitecarry_restore', array( $this, 'ajax_restore' ) );
+		add_action( 'wp_ajax_sitecarry_restore_check', array( $this, 'ajax_restore_check' ) );
 		add_action( 'wp_ajax_sitecarry_clear_history', array( $this, 'ajax_clear_history' ) );
 		add_action( 'admin_post_sitecarry_download', array( $this, 'download' ) );
 		add_action( 'admin_post_sitecarry_installer', array( $this, 'download_installer' ) );
@@ -387,6 +390,11 @@ final class Admin {
 					'failed'    => __( 'Backup failed', 'sitecarry' ),
 					'done'      => __( 'Backup complete', 'sitecarry' ),
 					'confirm'   => __( 'Delete this backup permanently?', 'sitecarry' ),
+					/* translators: %s: how long ago the backup was taken, e.g. "2 days ago". */
+					'restore'   => __( "Restore this site from the backup taken %s?\n\nEvery file and the whole database are replaced by what that package holds. Anything written since then is gone.", 'sitecarry' ),
+					'restoring' => __( 'Restoring — leave this tab open.', 'sitecarry' ),
+					'restored'  => __( 'Restored. Reloading…', 'sitecarry' ),
+					'safety'    => __( 'Take a backup of the site as it is now first? This is the way back if the restore is not what you wanted.', 'sitecarry' ),
 					'forget'    => __( "Clear the activity history?
 
 The backups themselves are not touched — only the record of what has happened.", 'sitecarry' ),
@@ -540,6 +548,72 @@ The backups themselves are not touched — only the record of what has happened.
 	/**
 	 * Empties the activity log. The packages it describes are left alone.
 	 */
+	/**
+	 * What would stop this package being restored here, before anything is asked of
+	 * the operator. The dialog is built from the answer.
+	 */
+	public function ajax_restore_check() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+
+		if ( ! Paths::is_valid_job_id( $id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid backup id.', 'sitecarry' ) ) );
+		}
+
+		$problems = Restore::preflight( $id );
+
+		wp_send_json_success(
+			array(
+				'ok'       => empty( $problems ),
+				'problems' => array_values( $problems ),
+			)
+		);
+	}
+
+	/**
+	 * Starts a restore, or advances the one already running.
+	 *
+	 * The browser drives it the same way it drives a backup, so closing the tab does
+	 * not lose the job — reopening the screen picks it up where it stopped.
+	 */
+	public function ajax_restore() {
+		$this->guard();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id    = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$start = ! empty( $_POST['start'] );
+		$safe  = ! empty( $_POST['safety'] );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		if ( $start ) {
+			$state = Restore::start( $id, array( 'safety' => $safe ) );
+
+			if ( is_wp_error( $state ) ) {
+				wp_send_json_error( array( 'message' => $state->get_error_message() ) );
+			}
+		}
+
+		$progress = Restore::tick( $id );
+
+		if ( is_wp_error( $progress ) ) {
+			wp_send_json_error( array( 'message' => $progress->get_error_message() ) );
+		}
+
+		if ( 'failed' === $progress['step'] ) {
+			wp_send_json_error(
+				array(
+					'message' => $progress['error'],
+					'swapped' => $progress['swapped'],
+					'safety'  => $progress['safety'],
+				)
+			);
+		}
+
+		wp_send_json_success( $progress );
+	}
+
 	public function ajax_clear_history() {
 		$this->guard();
 

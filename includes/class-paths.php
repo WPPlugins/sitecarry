@@ -37,6 +37,8 @@ final class Paths {
 		// A rehearsal's progress while it runs, and the report it leaves behind.
 		'rehearsal_state.json',
 		'rehearsal.json',
+		// A restore's progress, so a closed browser does not lose it.
+		'restore_state.json',
 	);
 
 	/**

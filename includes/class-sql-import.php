@@ -1,0 +1,230 @@
+<?php
+/**
+ * Replaying a package's database export into tables of a chosen prefix.
+ *
+ * @package Sitecarry
+ */
+
+namespace Dotance\Sitecarry;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * The most dangerous code in the plugin, so it exists once.
+ *
+ * A rehearsal imports into scratch tables to prove a package works; a restore imports
+ * into scratch tables and then swaps them into place. Both are the same job: read the
+ * export a statement at a time, retarget every table name onto the prefix we were
+ * given, refuse anything that lands outside it, and stop when the tick's budget runs
+ * out so the next request can resume mid-file.
+ */
+final class Sql_Import {
+
+	/**
+	 * Imports as much of the export as the budget allows.
+	 *
+	 * @param string $archive Path to the package archive.
+	 * @param array  $cursor  offset: byte to resume at, statements: how many ran.
+	 *                        Written back by reference.
+	 * @param Budget $budget  Time slice.
+	 * @param string $from    Prefix the package was taken under.
+	 * @param string $to      Prefix to write, which every statement must stay inside.
+	 * @return array{done:bool,error:string} Whether the export is exhausted.
+	 */
+	public static function tick( $archive, array &$cursor, Budget $budget, $from, $to ) {
+		global $wpdb;
+
+		self::load_shared();
+
+		$zip = new \ZipArchive();
+
+		if ( true !== $zip->open( $archive ) ) {
+			return array(
+				'done'  => false,
+				'error' => __( 'The archive could not be opened.', 'sitecarry' ),
+			);
+		}
+
+		// Streamed straight out of the archive: unpacking it first would want disk
+		// the size of the whole database export, for no benefit.
+		$stream = $zip->getStream( 'database.sql' );
+
+		if ( ! $stream ) {
+			$zip->close();
+
+			return array(
+				'done'  => false,
+				'error' => __( 'The archive holds no database export.', 'sitecarry' ),
+			);
+		}
+
+		if ( $cursor['offset'] > 0 ) {
+			fseek( $stream, (int) $cursor['offset'] );
+		}
+
+		// The export turns foreign key checks off in its first line. That is a
+		// session setting and this import spans requests, so by the second tick it
+		// is back on and a CREATE TABLE referencing a table the dump has not
+		// reached yet fails outright. Per tick is the only scope that covers it.
+		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 0' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
+
+		$reader = new \Sitecarry_Sql_Reader();
+		$count  = (int) $cursor['statements'];
+		$done   = false;
+		$error  = '';
+
+		while ( '' === $error && ! $budget->expired() ) {
+			$line = fgets( $stream );
+
+			if ( false === $line ) {
+				foreach ( $reader->flush() as $statement ) {
+					$error = self::run( $wpdb, $statement, $from, $to );
+
+					if ( '' !== $error ) {
+						break;
+					}
+
+					++$count;
+				}
+
+				$done = '' === $error;
+				break;
+			}
+
+			if ( \Sitecarry_Sql_Reader::is_comment( $line ) ) {
+				continue;
+			}
+
+			foreach ( $reader->feed( $line ) as $statement ) {
+				$error = self::run( $wpdb, $statement, $from, $to );
+
+				if ( '' !== $error ) {
+					break;
+				}
+
+				++$count;
+			}
+		}
+
+		// Backed up to the start of any statement still buffered, so one split
+		// across ticks is re-read whole rather than losing its head.
+		$cursor['offset']     = $done ? 0 : ( ftell( $stream ) - $reader->buffered() );
+		$cursor['statements'] = $count;
+
+		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		$zip->close();
+
+		// Handed back as it was found: this is the live site's connection, and the
+		// rest of the request is nothing to do with the import.
+		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
+
+		return array(
+			'done'  => $done,
+			'error' => $error,
+		);
+	}
+
+	/**
+	 * Loads the namespace-free classes this borrows from the installer.
+	 *
+	 * They are not autoloaded: they carry no namespace precisely so the standalone
+	 * installer can inline them, which puts them outside the autoloader's prefix.
+	 *
+	 * @return void
+	 */
+	private static function load_shared() {
+		foreach ( array( 'sitecarry-prefix.php', 'sitecarry-sql-reader.php' ) as $file ) {
+			require_once SITECARRY_PLUGIN_DIR . 'includes/shared/' . $file;
+		}
+	}
+
+	/**
+	 * Moves the half of a prefix that lives in the data, not in table names.
+	 *
+	 * The roles option and every capabilities key are named after the prefix, so a
+	 * set of tables that moved without them is a site nobody can administer.
+	 *
+	 * @param string $from Prefix the package was taken under.
+	 * @param string $to   Prefix now in use.
+	 * @return bool
+	 */
+	public static function move_prefix_in_data( $from, $to ) {
+		global $wpdb;
+
+		if ( '' === $from || $from === $to ) {
+			return true;
+		}
+
+		// The same two updates the installer runs through Sitecarry_Prefix::data_updates().
+		$moved = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->prepare( 'UPDATE %i SET option_name = %s WHERE option_name = %s', $to . 'options', $to . 'user_roles', $from . 'user_roles' )
+		);
+
+		if ( false === $moved ) {
+			return false;
+		}
+
+		// CONCAT plus SUBSTRING rather than REPLACE, so a prefix that also appears
+		// in the middle of a key is left where it is.
+		return false !== $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->prepare( 'UPDATE %i SET meta_key = CONCAT( %s, SUBSTRING( meta_key, %d ) ) WHERE meta_key LIKE %s', $to . 'usermeta', $to, strlen( $from ) + 1, $wpdb->esc_like( $from ) . '%' )
+		);
+	}
+
+	/**
+	 * Runs one statement, retargeted and checked.
+	 *
+	 * @param \wpdb  $db        Database.
+	 * @param string $statement Statement from the export.
+	 * @param string $from      Prefix it was written with.
+	 * @param string $to        Prefix it must be written to.
+	 * @return string Error, or an empty string.
+	 */
+	private static function run( $db, $statement, $from, $to ) {
+		if ( '' === trim( $statement ) ) {
+			return '';
+		}
+
+		$statement = \Sitecarry_Prefix::retable( $statement, $from, $to );
+
+		if ( ! preg_match( '/^\s*(?:' . \Sitecarry_Prefix::HEADS . ')\s+`([^`]+)`/i', $statement, $m ) ) {
+			// Anything that is not a table statement — a SET, a stray blank — is
+			// skipped rather than trusted.
+			return '';
+		}
+
+		if ( 0 !== strpos( $m[1], $to ) ) {
+			return sprintf(
+				/* translators: %s: table name. */
+				__( 'Refusing to import: a statement targets %s, which is outside the tables this import owns.', 'sitecarry' ),
+				$m[1]
+			);
+		}
+
+		// The import shares one database with the live site, and InnoDB requires
+		// foreign key constraint names to be unique across the whole database — so a
+		// second copy of a table collides with the constraint the real one already
+		// has. The name is dropped and the server picks its own. Renaming instead
+		// would only move the problem: names are capped at 64 characters, and a long
+		// one plus a prefix would fail the same way.
+		$statement = preg_replace( '/\bCONSTRAINT\s+`[^`]+`\s+(?=FOREIGN\s+KEY)/i', '', $statement );
+
+		$db->suppress_errors( true );
+		$result = $db->query( $statement ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- a statement from the package's own export, retargeted above and proven to stay inside the prefix this import owns.
+		$error  = $db->last_error;
+		$db->suppress_errors( false );
+
+		if ( false === $result && '' !== $error ) {
+			return sprintf(
+				/* translators: 1: database error, 2: start of the statement. */
+				__( 'Import failed: %1$s — while running: %2$s', 'sitecarry' ),
+				$error,
+				substr( $statement, 0, 120 )
+			);
+		}
+
+		return '';
+	}
+}
