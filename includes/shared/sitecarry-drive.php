@@ -414,9 +414,66 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 	 * {@inheritDoc}
 	 */
 	public function fetch_into( $key, $target, $deadline ) {
-		throw new RuntimeException(
-			'Sitecarry will not put Google credentials into an installer. Download the archives from Drive and upload them next to this file.'
-		);
+		// Inside WordPress the refresh token is already here, and for a lot of people
+		// Drive holds the only copy of their backup. In the standalone installer it is
+		// not here, and putting it there would mean writing a Google token into a file
+		// in somebody's web root — so that case still refuses.
+		if ( ! defined( 'ABSPATH' ) ) {
+			throw new RuntimeException(
+				'Sitecarry will not put Google credentials into an installer. Download the archives from Drive and upload them next to this file.'
+			);
+		}
+
+		$total = $this->size( $key );
+
+		if ( $total < 1 ) {
+			throw new RuntimeException( 'Google Drive reports that file as empty.' );
+		}
+
+		// The bytes already on disk are the resume point, so nothing has to be kept in
+		// step with the file across requests.
+		$offset = file_exists( $target ) ? (int) filesize( $target ) : 0;
+
+		while ( $offset < $total && microtime( true ) < $deadline ) {
+			$end = min( $offset + self::CHUNK, $total ) - 1;
+
+			$response = $this->call(
+				'GET',
+				self::API_URL . '/files/' . rawurlencode( $key ) . '?alt=media&supportsAllDrives=true',
+				array( 'Range' => sprintf( 'bytes=%d-%d', $offset, $end ) )
+			);
+
+			$length = strlen( $response['body'] );
+
+			if ( $length < 1 ) {
+				throw new RuntimeException( 'Google Drive stopped sending partway through.' );
+			}
+
+			$handle = fopen( $target, 'ab' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+
+			if ( ! $handle ) {
+				throw new RuntimeException( 'Could not write the downloaded archive.' );
+			}
+
+			fwrite( $handle, $response['body'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+
+			$offset += $length;
+		}
+
+		return $offset >= $total;
+	}
+
+	/**
+	 * @param string $key File id.
+	 * @return int Size in bytes, or 0 when Drive does not say.
+	 * @throws RuntimeException When Drive refuses the request.
+	 */
+	private function size( $key ) {
+		$response = $this->call( 'GET', self::API_URL . '/files/' . rawurlencode( $key ) . '?fields=size&supportsAllDrives=true' );
+		$data     = json_decode( $response['body'], true );
+
+		return isset( $data['size'] ) ? (int) $data['size'] : 0;
 	}
 
 	/**

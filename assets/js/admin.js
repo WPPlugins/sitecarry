@@ -355,7 +355,15 @@
 					return;
 				}
 
-				if ( ! window.confirm( data.i18n.restore.replace( '%s', button.dataset.when ) ) ) {
+				var question = data.i18n.restore.replace( '%s', button.dataset.when );
+
+				if ( check.download && check.download.size ) {
+					question += '\n\n' + data.i18n.fetching
+						.replace( '%1$s', check.download.size )
+						.replace( '%2$s', check.download.where );
+				}
+
+				if ( ! window.confirm( question ) ) {
 					button.disabled = false;
 					return;
 				}

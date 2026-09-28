@@ -146,20 +146,30 @@ final class Sql_Import {
 	 * The roles option and every capabilities key are named after the prefix, so a
 	 * set of tables that moved without them is a site nobody can administer.
 	 *
-	 * @param string $from Prefix the package was taken under.
-	 * @param string $to   Prefix now in use.
+	 * The keys are named for the prefix the tables will be read under, which is not
+	 * always the prefix they sit under while this runs: a restore imports into
+	 * scratch tables and renames them onto the live prefix afterwards, so its keys
+	 * must say `wp_` while its rows are still in `scyres_options`. Naming them after
+	 * the scratch prefix locked every administrator out of the restored site.
+	 *
+	 * @param string $from   Prefix the package was taken under.
+	 * @param string $to     Prefix the site will run under.
+	 * @param string $tables Prefix of the tables holding the rows right now, when
+	 *                       that is not $to.
 	 * @return bool
 	 */
-	public static function move_prefix_in_data( $from, $to ) {
+	public static function move_prefix_in_data( $from, $to, $tables = '' ) {
 		global $wpdb;
 
 		if ( '' === $from || $from === $to ) {
 			return true;
 		}
 
+		$tables = '' === $tables ? $to : $tables;
+
 		// The same two updates the installer runs through Sitecarry_Prefix::data_updates().
 		$moved = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->prepare( 'UPDATE %i SET option_name = %s WHERE option_name = %s', $to . 'options', $to . 'user_roles', $from . 'user_roles' )
+			$wpdb->prepare( 'UPDATE %i SET option_name = %s WHERE option_name = %s', $tables . 'options', $to . 'user_roles', $from . 'user_roles' )
 		);
 
 		if ( false === $moved ) {
@@ -169,7 +179,7 @@ final class Sql_Import {
 		// CONCAT plus SUBSTRING rather than REPLACE, so a prefix that also appears
 		// in the middle of a key is left where it is.
 		return false !== $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->prepare( 'UPDATE %i SET meta_key = CONCAT( %s, SUBSTRING( meta_key, %d ) ) WHERE meta_key LIKE %s', $to . 'usermeta', $to, strlen( $from ) + 1, $wpdb->esc_like( $from ) . '%' )
+			$wpdb->prepare( 'UPDATE %i SET meta_key = CONCAT( %s, SUBSTRING( meta_key, %d ) ) WHERE meta_key LIKE %s', $tables . 'usermeta', $to, strlen( $from ) + 1, $wpdb->esc_like( $from ) . '%' )
 		);
 	}
 

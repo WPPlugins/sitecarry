@@ -44,10 +44,12 @@ interface Sitecarry_Storage {
 	public function chunk_size();
 
 	/**
-	 * Whether a restore can pull archives back from here without a browser.
+	 * Whether the standalone installer can pull archives back from here.
 	 *
-	 * False for destinations whose credentials cannot safely be handed to an
-	 * installer — the operator downloads those by hand instead.
+	 * False for destinations whose credentials cannot safely be written into a file
+	 * in somebody's web root — Google Drive, whose token is worth more than the
+	 * backup. A restore running inside WordPress already holds those credentials, so
+	 * it fetches from every destination and does not consult this.
 	 *
 	 * @return bool
 	 */

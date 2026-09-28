@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.34.0
+Stable tag: 1.35.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -46,6 +46,8 @@ rolling a site back.
 * Live progress throughout
 * **Restore this site with one button** — the package's database is rebuilt in
   tables of its own, swapped in atomically, and the files put back afterwards
+* Restores from a package that is **only in storage**: Sitecarry downloads it back
+  from Google Drive, S3 or FTP first, resuming if the request runs out of time
 * Standalone `installer.php` for moving a site to a different server, where there is
   no WordPress to press a button in
 * Serialization-safe URL rewriting, so page builder content survives the move
@@ -183,6 +185,10 @@ passphrase is needed — you are already signed in as an administrator.
 
 What it does not touch: `wp-config.php`, your stored packages, and Sitecarry itself.
 The tables it replaced are kept for two days, so a change of mind is quick.
+
+If retention has already pruned the local archive, the same button still works: the
+package is downloaded back from Google Drive, S3 or FTP first, verified, and only
+then restored. Nothing on the site is touched until it is here and proven.
 
 Moving a site to a **different server** is the other case, and it still uses the
 downloadable installer — there is no WordPress there yet to press a button in.
@@ -352,6 +358,14 @@ empty folder it writes a fresh one from what you type in, with newly generated k
 On a multisite, add the multisite constants back by hand after restoring into an
 empty folder.
 
+= A restore in 1.34.0 locked me out of wp-admin. How do I get back in? =
+
+Update Sitecarry to 1.35.0 or later — through Plugins if you can still reach it,
+otherwise by uploading the new version over the old one with FTP or your host's
+file manager. The first page load afterwards puts the user roles back by itself;
+then log in as usual. Your content was restored correctly and nothing was lost:
+only the names of the role entries were wrong.
+
 = Can I restore while the site is live? =
 
 Yes, and visitors see a short "being restored" page while it runs — no file is
@@ -412,6 +426,50 @@ Screenshots, what is inside, the release history and answers to setup questions 
 
 == Changelog ==
 
+= 1.35.0 =
+* **Important fix: restoring in 1.34.0 locked administrators out.** The restore
+  renamed the user-role keys to its scratch prefix and then renamed the tables
+  back, so afterwards wp-admin said "Sorry, you are not allowed to access this
+  page". Your content was restored correctly and nothing was lost. Updating
+  repairs the next restore, and every restore now checks that an administrator
+  can still manage the site before it reports success. A site that a 1.34.0
+  restore already locked out gets its administrators back on the first page load
+  after updating.
+* Fixed: after a restore finished, a site using a persistent object cache could
+  keep showing "being restored" for up to an hour. The lock is now a file beside
+  your packages, which the restore never replaces and no cache holds.
+* **Restores from storage, not just from the server.** When retention has pruned
+  the local archive, Restore downloads the package back from Google Drive, S3 or
+  FTP first — in resumable slices, so a big package survives a short request
+  limit — verifies it, and only then restores. Nothing on the site is touched
+  until the archive is here and proven, and a half-arrived download is never
+  mistaken for a package.
+* The confirmation says how much will be downloaded and where from, before you
+  agree to it, and the progress line counts the bytes as they arrive.
+* Google Drive can now be restored from inside WordPress. The standalone
+  installer still refuses to carry Google credentials, which is why it asks you
+  to download those archives by hand.
+* Fixed: a second restore within two days stopped at the swap. The tables the
+  first restore kept were still under the names the live tables move to, and MySQL
+  will not rename onto a name that exists. They are cleared as the swap starts now,
+  so restoring twice in a row works — nothing was ever lost, the swap simply
+  refused.
+* Fixed: a restore interrupted before the swap no longer holds the front end on the
+  "being restored" page for the rest of the hour. Until the swap the site is
+  untouched, so the hold now lets go after a few minutes; after the swap it stands,
+  because the site really is half one package and half another.
+* Fixed: pressing Restore on a second package while one is already running started a
+  second restore on top of the first. It is refused now; reopening the screen still
+  resumes the one in progress.
+* Fixed: tables that reference each other — Bookly and WooCommerce ship foreign keys
+  between their own — could survive being dropped, which left scratch tables behind
+  and could make a later swap fail. They are dropped as a set now, and a restore
+  stops with a plain message rather than renaming onto tables that are still there.
+* An abandoned restore no longer leaves its scratch tables on disk: with no restore
+  running they can only be leftovers, so the hourly check clears them.
+* New filter `sitecarry_storage_client` for anything that needs to stand in front
+  of a storage provider.
+
 = 1.34.0 =
 * **Restore this site, from the screen.** Press Restore next to a package and it
   goes back: the database is rebuilt in tables of its own and swapped in with one
@@ -444,58 +502,11 @@ Screenshots, what is inside, the release history and answers to setup questions 
   caught this every time; existing packages that fail to verify should be
   replaced with a fresh backup.
 
-= 1.31.1 =
-* Fixed on Windows servers: each backup included every earlier package, and its
-  passphrase file, so packages doubled in size with every run. Windows reports the
-  uploads folder with backslashes, so the check that skips Sitecarry's own folder
-  never matched. Both paths are now normalised the way WordPress does it. Linux and
-  macOS servers were not affected.
-
-= 1.31.0 =
-* Sitecarry now says so plainly on a site whose database it cannot export into a
-  restorable package. The export is MySQL and the installer restores through
-  mysqli, so on SQLite — WordPress Playground, or the SQLite integration plugin —
-  a backup would build and could never be restored. Backups are refused there
-  instead, with the reason on the screen.
-
-= 1.30.0 =
-* The restore installer is never written to this server. It is assembled in memory
-  and streamed straight to the browser, so the generated file exists only as the
-  download itself.
-
-= 1.29.0 =
-* **wp-config.php is no longer part of a package.** It holds the database password
-  and the eight keys and salts that sign every login cookie, and a package can be
-  uploaded to storage outside your control. A restore writes that file instead:
-  onto an existing install it updates the one already there, and into an empty
-  folder it generates a new one with fresh keys.
-* **Restoring starts with a download.** The Restore button used to write a restore
-  installer into the WordPress folder; a plugin should not put a program there, so
-  it does not any more. Each package row now offers **Get installer**, and the
-  screen explains the three steps: download the installer and the archive, upload
-  both to the site being restored, open installer.php. The restore itself is
-  unchanged, including moving to a new domain, server or table prefix.
-* `wp sitecarry stage` is replaced by `wp sitecarry installer <id>`, which prints
-  the installer so you can redirect it to a file.
-* Loopback requests now pass their SSL verification through core's own
-  `https_local_ssl_verify` filter rather than switching it off outright.
-* The readme name matches the plugin header.
-
-= 1.28.0 =
-* Requires WordPress 6.2 or later. Every database query that names a table now passes
-  the name through `$wpdb->prepare()` as an identifier placeholder.
-* Inside WordPress, all remote requests go through the WordPress HTTP API. The
-  standalone restore installer, which runs without WordPress, keeps its own transport.
-* The plugin no longer raises PHP's execution time limit. Each step is sized to fit
-  inside the host's limit and resumes in the next request.
-* Settings are sanitized field by field as they are read from the form.
-* The restore installer downloads from a file on disk instead of being echoed.
-* Plugin constants now use the `SITECARRY_` prefix.
-* The package manifest no longer records the content folder path, which nothing read.
-
-Older entries: [dotance.com/plugins/sitecarry/](https://dotance.com/plugins/sitecarry/)
-
 == Upgrade Notice ==
+
+= 1.35.0 =
+Fixes a 1.34.0 restore that left administrators unable to open wp-admin. Update
+before restoring. Also restores packages that are only in Drive, S3 or FTP.
 
 = 1.34.0 =
 Adds one-button restore: put this site back to any package from the Backups screen,

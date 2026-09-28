@@ -48,8 +48,15 @@ final class Restore {
 	/** How long the replaced tables are kept, in seconds. */
 	const KEEP_OLD = 172800;
 
-	/** Option holding the running restore, which also gates the front end. */
-	const RUNNING = 'sitecarry_restoring';
+	/**
+	 * File holding the running restore, which also gates the front end.
+	 *
+	 * Not an option: an option lives in the table the restore replaces, and is read
+	 * through an object cache that a visitor's request can refill with the old value
+	 * after the restore has deleted it — which held a finished site closed for an
+	 * hour. The storage folder is never overwritten by a restore and never cached.
+	 */
+	const LOCK = 'restore.lock';
 
 	/** Paths never written by a restore, relative to the site root. */
 	const KEEP = array(
@@ -62,10 +69,92 @@ final class Restore {
 	);
 
 	/**
+	 * @return array The running restore — id, at, swapped — or an empty array.
+	 */
+	public static function running() {
+		$path = Paths::storage_dir() . self::LOCK;
+
+		// Asked on every front-end request, so the ordinary answer costs one stat.
+		if ( ! is_file( $path ) ) {
+			return array();
+		}
+
+		$running = json_decode( (string) file_get_contents( $path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		return is_array( $running ) ? $running : array();
+	}
+
+	/**
+	 * @param string $id      Job id being restored.
+	 * @param bool   $swapped Whether the live tables have been replaced yet.
+	 * @return void
+	 */
+	private static function hold( $id, $swapped ) {
+		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			Paths::storage_dir() . self::LOCK,
+			(string) wp_json_encode(
+				array(
+					'id'      => $id,
+					'at'      => time(),
+					'swapped' => (bool) $swapped,
+				)
+			),
+			LOCK_EX
+		);
+	}
+
+	/**
+	 * @return void
+	 */
+	private static function release() {
+		wp_delete_file( Paths::storage_dir() . self::LOCK );
+	}
+
+	/**
 	 * Registers the guard that keeps the site still while a restore runs.
 	 */
 	public static function init() {
 		add_action( 'init', array( __CLASS__, 'guard' ), 0 );
+
+		// Called now rather than hooked: this already runs on plugins_loaded, before
+		// init, so the roles are right by the time anyone's capabilities are read.
+		self::repair_lockout();
+	}
+
+	/**
+	 * Gives a site locked out by a 1.34.0 restore its administrators back.
+	 *
+	 * That restore left the roles option and every capability key under the scratch
+	 * prefix, so nobody on the site had a role and wp-admin refused everyone. Its
+	 * owner cannot reach any screen to fix it from, so it is repaired on the first
+	 * request after the update, whatever that request is.
+	 *
+	 * On a healthy site this costs one lookup in options WordPress has already
+	 * loaded: the roles option is autoloaded, and only its absence goes further.
+	 *
+	 * @return bool Whether anything was repaired.
+	 */
+	public static function repair_lockout() {
+		global $wpdb;
+
+		if ( get_option( $wpdb->prefix . 'user_roles' ) ) {
+			return false;
+		}
+
+		// Only the exact mark that restore left is repaired; a site missing its roles
+		// for any other reason is none of this plugin's business.
+		$stranded = $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- runs only on a site with no roles option at all.
+			$wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE option_name = %s', $wpdb->options, self::STAGE_PREFIX . 'user_roles' )
+		);
+
+		if ( ! $stranded ) {
+			return false;
+		}
+
+		Sql_Import::move_prefix_in_data( self::STAGE_PREFIX, $wpdb->prefix );
+		wp_cache_flush();
+
+		return true;
 	}
 
 	/**
@@ -75,15 +164,19 @@ final class Restore {
 	 * site root, and this does the same job from inside.
 	 */
 	public static function guard() {
-		$running = (array) get_option( self::RUNNING, array() );
+		$running = self::running();
 
 		if ( empty( $running['id'] ) ) {
 			return;
 		}
 
-		// A restore that died leaves this behind; it must not lock the site out.
-		if ( time() - (int) ( $running['at'] ?? 0 ) > HOUR_IN_SECONDS ) {
-			delete_option( self::RUNNING );
+		// A restore that died leaves this behind; it must not lock the site out. How
+		// long it may stay depends on what it had already done: before the swap the
+		// site is untouched and there is nothing to protect, so the wait is short.
+		$stale = empty( $running['swapped'] ) ? 5 * MINUTE_IN_SECONDS : HOUR_IN_SECONDS;
+
+		if ( time() - (int) ( $running['at'] ?? 0 ) > $stale ) {
+			self::release();
 
 			return;
 		}
@@ -150,22 +243,32 @@ final class Restore {
 		}
 
 		$archive = Paths::job_file( $id, 'archive.zip' );
+		$fetch   = null;
 
 		if ( is_wp_error( $archive ) || ! is_readable( $archive ) ) {
-			$problems[] = __( 'The package archive is not on this server any more. Download it from your storage and use the installer.', 'sitecarry' );
+			// Retention prunes the local archive long before the copy in storage, so a
+			// package that is only remote is the ordinary case, not an edge one.
+			$fetch = self::remote_source( $manifest );
 
-			return $problems;
+			if ( ! $fetch ) {
+				$problems[] = self::no_archive_reason( $manifest );
+
+				return $problems;
+			}
 		}
 
-		$verified = Verifier::inspect( $archive, isset( $manifest['archive'] ) ? (array) $manifest['archive'] : array() );
+		if ( ! $fetch ) {
+			$verified = Verifier::inspect( $archive, isset( $manifest['archive'] ) ? (array) $manifest['archive'] : array() );
 
-		if ( empty( $verified['ok'] ) ) {
-			$problems[] = __( 'This package does not verify, so it will not be restored. Take a fresh backup.', 'sitecarry' );
+			if ( empty( $verified['ok'] ) ) {
+				$problems[] = __( 'This package does not verify, so it will not be restored. Take a fresh backup.', 'sitecarry' );
+			}
 		}
 
-		// Extraction needs room for what comes out, not for the archive again.
+		// Extraction needs room for what comes out, plus the archive itself when that
+		// has to be brought back from storage first.
 		$free   = @disk_free_space( Paths::site_root() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- hosts that hide this answer false, which is handled below.
-		$needed = (int) ( $manifest['files']['bytes'] ?? 0 );
+		$needed = (int) ( $manifest['files']['bytes'] ?? 0 ) + ( $fetch ? (int) $fetch['bytes'] : 0 );
 
 		if ( false !== $free && $needed > 0 && $free < $needed * 1.2 ) {
 			$problems[] = sprintf(
@@ -216,6 +319,15 @@ final class Restore {
 			return new \WP_Error( 'sitecarry_busy', __( 'A backup is running. Restore once it has finished.', 'sitecarry' ) );
 		}
 
+		$running = self::running();
+
+		if ( ! empty( $running['id'] ) && $running['id'] !== $id ) {
+			return new \WP_Error(
+				'sitecarry_restore_busy',
+				__( 'Another restore is already running on this site. Let it finish before starting a different one.', 'sitecarry' )
+			);
+		}
+
 		$problems = self::preflight( $id );
 
 		if ( $problems ) {
@@ -223,13 +335,25 @@ final class Restore {
 		}
 
 		$manifest = self::manifest( $id );
+		$archive  = Paths::job_file( $id, 'archive.zip' );
+		$fetch    = array();
+
+		if ( is_wp_error( $archive ) || ! is_readable( $archive ) ) {
+			$fetch = (array) self::remote_source( is_wp_error( $manifest ) ? array() : $manifest );
+		}
+
+		// Where the restore proper begins, once the archive is on disk.
+		$next = empty( $options['safety'] ) ? 'database' : 'safety';
 
 		$state = array(
 			'id'         => $id,
-			'step'       => empty( $options['safety'] ) ? 'database' : 'safety',
+			'step'       => $fetch ? 'download' : $next,
+			'next'       => $next,
+			'fetch'      => $fetch,
 			'started_at' => time(),
 			'origin'     => (string) ( $manifest['database']['prefix'] ?? '' ),
 			'safety'     => '',
+			'fetched'    => 0,
 			'sql_offset' => 0,
 			'statements' => 0,
 			'entry'      => 0,
@@ -240,7 +364,7 @@ final class Restore {
 		);
 
 		self::save( $id, $state );
-		update_option( self::RUNNING, array( 'id' => $id, 'at' => time() ), false );
+		self::hold( $id, false );
 
 		return $state;
 	}
@@ -260,12 +384,16 @@ final class Restore {
 
 		$budget = Budget::from_environment();
 
-		// The option's timestamp is what stops a dead restore locking the site out,
-		// so every tick says it is still alive.
-		update_option( self::RUNNING, array( 'id' => $id, 'at' => time() ), false );
+		// The option's timestamp is what stops a dead restore locking the site out, so
+		// every tick says it is still alive — and whether the swap has happened, which
+		// is what decides how long a silent one may hold the front end.
+		self::hold( $id, ! empty( $state['swapped'] ) );
 
 		try {
 			switch ( $state['step'] ) {
+				case 'download':
+					$state = self::step_download( $state, $budget );
+					break;
 				case 'safety':
 					$state = self::step_safety( $state, $budget );
 					break;
@@ -290,13 +418,177 @@ final class Restore {
 		}
 
 		if ( in_array( $state['step'], array( 'done', 'failed' ), true ) ) {
-			delete_option( self::RUNNING );
+			self::release();
 			self::finish( $state );
 		}
 
 		self::save( $id, $state );
 
 		return self::progress( $state );
+	}
+
+	/**
+	 * Brings the archive back from storage, a slice per request.
+	 *
+	 * Nothing else has happened yet when this runs: no safety backup, no tables, no
+	 * files. A download that fails costs the site nothing, and the bytes already
+	 * fetched are kept so the next attempt carries on rather than starting again.
+	 *
+	 * @param array  $state  Restore state.
+	 * @param Budget $budget Time slice.
+	 * @return array
+	 * @throws \RuntimeException When the package cannot be fetched or does not verify.
+	 */
+	private static function step_download( array $state, Budget $budget ) {
+		$fetch = (array) $state['fetch'];
+
+		if ( empty( $fetch['key'] ) ) {
+			throw new \RuntimeException( __( 'There is no copy of this package in storage to download.', 'sitecarry' ) );
+		}
+
+		$part    = Paths::job_file( $state['id'], 'archive.part' );
+		$archive = Paths::job_file( $state['id'], 'archive.zip' );
+
+		if ( is_wp_error( $part ) || is_wp_error( $archive ) ) {
+			throw new \RuntimeException( __( 'Invalid backup id.', 'sitecarry' ) );
+		}
+
+		if ( empty( $state['log'] ) ) {
+			$state['log'][] = sprintf(
+				/* translators: 1: size of the package, 2: where it is stored. */
+				__( 'Downloading the package (%1$s) from %2$s.', 'sitecarry' ),
+				size_format( (int) $fetch['bytes'] ),
+				self::provider_label( (string) $fetch['provider'] )
+			);
+		}
+
+		$done = Storage\Storage::client()->fetch_into( (string) $fetch['key'], $part, microtime( true ) + $budget->remaining() );
+
+		// The file grew inside this request, which is exactly what the stat cache
+		// remembers wrongly.
+		clearstatcache( true, $part );
+
+		$state['fetched'] = file_exists( $part ) ? (int) filesize( $part ) : 0;
+
+		if ( ! $done ) {
+			return $state;
+		}
+
+		$filesystem = self::filesystem();
+
+		// It becomes the package only once all of it is here, so an interrupted
+		// download can never be mistaken for one that finished.
+		if ( ! $filesystem || ! $filesystem->move( $part, $archive, true ) ) {
+			throw new \RuntimeException( __( 'The package downloaded but could not be moved into place.', 'sitecarry' ) );
+		}
+
+		$manifest = self::manifest( $state['id'] );
+		$expected = is_wp_error( $manifest ) ? array() : (array) ( $manifest['archive'] ?? array() );
+		$verified = Verifier::inspect( $archive, $expected );
+
+		if ( empty( $verified['ok'] ) ) {
+			// This file is one this restore downloaded, and it is provably wrong: it
+			// does not stay on disk looking like a package that could be restored.
+			wp_delete_file( $archive );
+
+			throw new \RuntimeException( __( 'The package that came back from storage does not verify, so nothing has been changed.', 'sitecarry' ) );
+		}
+
+		$state['log'][] = __( 'The package is here and verifies.', 'sitecarry' );
+		$state['step']  = (string) $state['next'];
+
+		return $state;
+	}
+
+	/**
+	 * Where this package can be fetched from, when it is not on the server.
+	 *
+	 * @param array $manifest Package manifest.
+	 * @return array|null key, bytes and provider, or null when it cannot be fetched.
+	 */
+	private static function remote_source( array $manifest ) {
+		$remote   = isset( $manifest['remote'] ) ? (array) $manifest['remote'] : array();
+		$key      = (string) ( $remote['key'] ?? '' );
+		$provider = (string) ( $remote['provider'] ?? '' );
+
+		if ( '' === $key || '' === $provider ) {
+			return null;
+		}
+
+		// The credentials this site holds now are the only ones there are, so a site
+		// pointed somewhere else since cannot reach the old copy.
+		if ( $provider !== Storage\Storage::destination() ) {
+			return null;
+		}
+
+		return array(
+			'key'      => $key,
+			'bytes'    => (int) ( $remote['bytes'] ?? 0 ),
+			'provider' => $provider,
+		);
+	}
+
+	/**
+	 * Why a package with no local archive cannot be restored.
+	 *
+	 * @param array $manifest Package manifest.
+	 * @return string
+	 */
+	private static function no_archive_reason( array $manifest ) {
+		$remote   = isset( $manifest['remote'] ) ? (array) $manifest['remote'] : array();
+		$provider = (string) ( $remote['provider'] ?? '' );
+
+		if ( '' !== $provider && $provider !== Storage\Storage::destination() ) {
+			return __( 'This package is only in storage that this site is no longer connected to. Point Sitecarry back at that destination, or download the archive and use the installer.', 'sitecarry' );
+		}
+
+		return __( 'The package archive is not on this server any more, and no copy in storage is recorded for it. Download it from wherever you keep it and use the installer.', 'sitecarry' );
+	}
+
+	/**
+	 * What the screen should warn about before anyone agrees to a restore.
+	 *
+	 * @param string $id Job id.
+	 * @return array Empty when the archive is already here.
+	 */
+	public static function download_note( $id ) {
+		$archive = Paths::job_file( $id, 'archive.zip' );
+
+		if ( ! is_wp_error( $archive ) && is_readable( $archive ) ) {
+			return array();
+		}
+
+		$manifest = self::manifest( $id );
+
+		if ( is_wp_error( $manifest ) ) {
+			return array();
+		}
+
+		$fetch = self::remote_source( $manifest );
+
+		if ( ! $fetch ) {
+			return array();
+		}
+
+		return array(
+			'size'  => size_format( (int) $fetch['bytes'] ),
+			'where' => self::provider_label( (string) $fetch['provider'] ),
+		);
+	}
+
+	/**
+	 * @param string $provider Destination slug.
+	 * @return string Name a person would recognise.
+	 */
+	private static function provider_label( $provider ) {
+		switch ( $provider ) {
+			case 'drive':
+				return __( 'Google Drive', 'sitecarry' );
+			case 'ftp':
+				return __( 'your FTP server', 'sitecarry' );
+			default:
+				return __( 'your S3 storage', 'sitecarry' );
+		}
 	}
 
 	/**
@@ -382,7 +674,10 @@ final class Restore {
 			return $state;
 		}
 
-		if ( ! Sql_Import::move_prefix_in_data( (string) $state['origin'], self::STAGE_PREFIX ) ) {
+		// Named for the prefix the tables will run under after the swap, updated in
+		// the scratch tables where the rows are now. Naming them after the scratch
+		// prefix is what locked every administrator out in 1.34.0.
+		if ( ! Sql_Import::move_prefix_in_data( (string) $state['origin'], $wpdb->prefix, self::STAGE_PREFIX ) ) {
 			self::drop_prefix( self::STAGE_PREFIX );
 
 			throw new \RuntimeException( __( 'The imported tables could not be moved onto this site\'s prefix.', 'sitecarry' ) );
@@ -421,6 +716,19 @@ final class Restore {
 			throw new \RuntimeException( __( 'The imported tables went missing before they could be swapped in.', 'sitecarry' ) );
 		}
 
+		/*
+		 * A second restore inside the two-day window would try to rename the live
+		 * tables onto the set the previous one kept, and MySQL refuses to rename onto
+		 * a name that exists — so the whole swap failed. Only one generation can live
+		 * under one prefix, and the way back people actually want is the state they
+		 * were in a minute ago, so the older set goes here.
+		 */
+		$dropped = self::drop_prefix( self::OLD_PREFIX );
+
+		if ( self::tables( self::OLD_PREFIX ) ) {
+			throw new \RuntimeException( __( 'The tables kept by an earlier restore could not be cleared, so this restore has not changed anything. Wait for them to expire, or ask your host to remove the scyold_ tables.', 'sitecarry' ) );
+		}
+
 		$live  = $wpdb->prefix;
 		$moves = array();
 		$args  = array();
@@ -450,6 +758,24 @@ final class Restore {
 			self::drop_prefix( self::STAGE_PREFIX );
 
 			throw new \RuntimeException( __( 'The database could not be swapped in, so nothing was changed.', 'sitecarry' ) );
+		}
+
+		if ( ! self::roles_in_place() ) {
+			Sql_Import::move_prefix_in_data( self::STAGE_PREFIX, $wpdb->prefix );
+
+			if ( ! self::roles_in_place() ) {
+				throw new \RuntimeException( __( 'The restored database has no user roles under this site\'s prefix, so nobody could administer it. Restore the safety backup, or use the installer.', 'sitecarry' ) );
+			}
+
+			$state['log'][] = __( 'User roles were under the wrong prefix and have been put back.', 'sitecarry' );
+		}
+
+		if ( $dropped > 0 ) {
+			$state['log'][] = sprintf(
+				/* translators: %s: number of tables. */
+				__( 'Cleared %s tables an earlier restore had kept.', 'sitecarry' ),
+				number_format_i18n( $dropped )
+			);
 		}
 
 		$state['swapped'] = true;
@@ -627,6 +953,37 @@ final class Restore {
 	}
 
 	/**
+	 * Removes archives that were half downloaded and then abandoned.
+	 *
+	 * A part file is the resume point while a restore could still use it, so it is
+	 * left alone for a day; after that it is occupied disk and nothing else.
+	 *
+	 * @return int How many were removed.
+	 */
+	public static function sweep_parts() {
+		$running = self::running();
+
+		if ( ! empty( $running['id'] ) ) {
+			return 0;
+		}
+
+		// A live restore always holds the lock, so a staged set with no lock is what an
+		// abandoned one left behind. It is scratch space by definition.
+		self::drop_prefix( self::STAGE_PREFIX );
+
+		$gone = 0;
+
+		foreach ( (array) glob( Paths::storage_dir() . '*_archive.part' ) as $part ) {
+			if ( is_file( $part ) && time() - (int) filemtime( $part ) > DAY_IN_SECONDS ) {
+				wp_delete_file( $part );
+				++$gone;
+			}
+		}
+
+		return $gone;
+	}
+
+	/**
 	 * @param string $prefix Prefix to drop entirely.
 	 * @return int Tables dropped.
 	 */
@@ -640,12 +997,43 @@ final class Restore {
 			return 0;
 		}
 
+		// These tables reference each other — Bookly and WooCommerce both ship InnoDB
+		// foreign keys — and MySQL will not drop a parent while a child still points at
+		// it. With the checks off the whole set goes in one pass, which is also the only
+		// way the count below can be true.
+		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 0' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
+
 		foreach ( self::tables( $prefix ) as $table ) {
-			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-			++$dropped;
+			// Counted only when it actually went, so a caller that depends on the set
+			// being gone can tell.
+			if ( false !== $wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
+				++$dropped;
+			}
 		}
 
+		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
+
 		return $dropped;
+	}
+
+	/**
+	 * Whether the live tables carry a roles option an administrator can use.
+	 *
+	 * Read from the table, not through get_option(): the options cache was built
+	 * from the tables that have just been renamed out of the way.
+	 *
+	 * @return bool
+	 */
+	private static function roles_in_place() {
+		global $wpdb;
+
+		$roles = maybe_unserialize(
+			$wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the cache is exactly what cannot be trusted here.
+				$wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->prefix . 'options', $wpdb->prefix . 'user_roles' )
+			)
+		);
+
+		return is_array( $roles ) && ! empty( $roles['administrator']['capabilities']['manage_options'] );
 	}
 
 	/**
@@ -717,6 +1105,7 @@ final class Restore {
 	 */
 	private static function progress( array $state ) {
 		$steps = array(
+			'download' => __( 'Downloading the package from storage…', 'sitecarry' ),
 			'safety'   => __( 'Backing up the site as it is now…', 'sitecarry' ),
 			'database' => __( 'Importing the database…', 'sitecarry' ),
 			'swap'     => __( 'Swapping the database in…', 'sitecarry' ),
@@ -726,9 +1115,21 @@ final class Restore {
 			'failed'   => __( 'The restore stopped.', 'sitecarry' ),
 		);
 
+		$label = $steps[ $state['step'] ] ?? $state['step'];
+
+		// A 70 MB download is the one step long enough that a static label looks stuck.
+		if ( 'download' === $state['step'] && ! empty( $state['fetch']['bytes'] ) ) {
+			$label = sprintf(
+				/* translators: 1: bytes downloaded so far, 2: total size. */
+				__( 'Downloading the package — %1$s of %2$s…', 'sitecarry' ),
+				size_format( (int) $state['fetched'] ),
+				size_format( (int) $state['fetch']['bytes'] )
+			);
+		}
+
 		return array(
 			'step'    => $state['step'],
-			'label'   => $steps[ $state['step'] ] ?? $state['step'],
+			'label'   => $label,
 			'log'     => array_slice( (array) $state['log'], -6 ),
 			'error'   => (string) ( $state['error'] ?? '' ),
 			'swapped' => ! empty( $state['swapped'] ),

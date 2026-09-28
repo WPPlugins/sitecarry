@@ -392,6 +392,8 @@ final class Admin {
 					'confirm'   => __( 'Delete this backup permanently?', 'sitecarry' ),
 					/* translators: %s: how long ago the backup was taken, e.g. "2 days ago". */
 					'restore'   => __( "Restore this site from the backup taken %s?\n\nEvery file and the whole database are replaced by what that package holds. Anything written since then is gone.", 'sitecarry' ),
+					/* translators: 1: size of the package, 2: where it is stored. */
+					'fetching'  => __( 'This package is not on the server any more. About %1$s will be downloaded from %2$s first, which can take a few minutes.', 'sitecarry' ),
 					'restoring' => __( 'Restoring — leave this tab open.', 'sitecarry' ),
 					'restored'  => __( 'Restored. Reloading…', 'sitecarry' ),
 					'safety'    => __( 'Take a backup of the site as it is now first? This is the way back if the restore is not what you wanted.', 'sitecarry' ),
@@ -568,6 +570,9 @@ The backups themselves are not touched — only the record of what has happened.
 			array(
 				'ok'       => empty( $problems ),
 				'problems' => array_values( $problems ),
+				// Said before anyone agrees, not after: a restore that has to fetch the
+				// package first takes minutes longer and costs bandwidth.
+				'download' => Restore::download_note( $id ),
 			)
 		);
 	}

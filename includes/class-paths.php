@@ -24,6 +24,8 @@ final class Paths {
 	/** Every file a job can own. Also the allow-list for job_file(). */
 	const SUFFIXES = array(
 		'archive.zip',
+		// An archive on its way back from storage, before all of it has arrived.
+		'archive.part',
 		'manifest.json',
 		'state.json',
 		'files.txt',

@@ -27,6 +27,11 @@ function sitecarry_uninstall_site() {
 	delete_option( 'sitecarry_settings' );
 	delete_transient( 'sitecarry_loopback' );
 
+	// The restore's bookkeeping, and the lock 1.34.0 kept as an option.
+	delete_option( 'sitecarry_restore_finished' );
+	delete_option( 'sitecarry_restore_swept' );
+	delete_option( 'sitecarry_restoring' );
+
 	// Every hook the plugin schedules. A missed one leaves a cron event pointing
 	// at a class that no longer exists, which WordPress then fires for ever.
 	$hooks = array(
@@ -40,20 +45,27 @@ function sitecarry_uninstall_site() {
 		wp_clear_scheduled_hook( $hook );
 	}
 
-	// Scratch tables from a rehearsal that was interrupted. They belong to nothing
-	// once the plugin is gone, and leaving them would put them in every future
-	// backup taken by whatever replaces it.
-	$tables = (array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( 'scyreh_' ) . '%' )
-	);
+	// Scratch tables from an interrupted rehearsal or restore, and the tables a
+	// restore kept as its way back. They belong to nothing once the plugin is gone,
+	// and leaving them would put them in every future backup taken by whatever
+	// replaces it. Foreign keys between them are why the checks go off first.
+	$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 0' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
 
-	foreach ( $tables as $table ) {
-		if ( 0 !== strpos( $table, 'scyreh_' ) ) {
-			continue;
+	foreach ( array( 'scyreh_', 'scyres_', 'scyold_' ) as $prefix ) {
+		$tables = (array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $prefix ) . '%' )
+		);
+
+		foreach ( $tables as $table ) {
+			if ( 0 !== strpos( $table, $prefix ) ) {
+				continue;
+			}
+
+			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange -- drops only Sitecarry's own scratch tables, proven by the prefix check above.
 		}
-
-		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange -- drops only rehearsal scratch tables, proven by the prefix check above.
 	}
+
+	$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 1' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
 }
 
 if ( is_multisite() ) {

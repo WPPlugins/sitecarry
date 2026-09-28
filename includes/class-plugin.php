@@ -29,6 +29,7 @@ final class Plugin {
 		add_action( Background::WATCHDOG, array( Rehearsal::class, 'sweep' ) );
 		// The tables a finished restore replaced, once they are old enough.
 		add_action( Background::WATCHDOG, array( Restore::class, 'sweep' ) );
+		add_action( Background::WATCHDOG, array( Restore::class, 'sweep_parts' ) );
 
 		// Always loaded: cron and the loopback runner are not admin requests, and a
 		// background backup has to keep going with nobody logged in.

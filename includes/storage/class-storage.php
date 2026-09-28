@@ -188,9 +188,22 @@ final class Storage {
 
 		self::load();
 
-		$class = self::PROVIDERS[ $destination ];
+		$class  = self::PROVIDERS[ $destination ];
+		$client = new $class( self::config() );
 
-		return new $class( self::config() );
+		/**
+		 * Filters the client a backup or a restore talks to storage through.
+		 *
+		 * @param \Sitecarry_Storage $client      Client for the configured destination.
+		 * @param string             $destination Destination slug.
+		 */
+		$client = apply_filters( 'sitecarry_storage_client', $client, $destination );
+
+		if ( ! $client instanceof \Sitecarry_Storage ) {
+			throw new \RuntimeException( __( 'A filter replaced the storage client with something that cannot speak to storage.', 'sitecarry' ) );
+		}
+
+		return $client;
 	}
 
 	/**
