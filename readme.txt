@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.36.0
+Stable tag: 1.36.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -443,6 +443,11 @@ Screenshots, what is inside, the release history and answers to setup questions 
 6. The notification email: your newest backups with where each is stored, its checksum and the restore passphrase, so the details are in your inbox even if the site will not open.
 
 == Changelog ==
+
+= 1.36.1 =
+* Fixed: a long email address under Alerts on the Backups screen was broken in the
+  middle of the address. It is cut with an ellipsis now, and the full address shows
+  when you hover over it.
 
 = 1.36.0 =
 * **A new look.** Every screen is redesigned. The header says whether the site is

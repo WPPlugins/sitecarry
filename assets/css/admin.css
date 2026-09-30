@@ -560,6 +560,13 @@
 	overflow-wrap: anywhere;
 }
 
+/* An email address has no place to break, so it is cut short with an ellipsis and keeps its full text in the tooltip. */
+.sitecarry-status-sub.is-truncate {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 /* ---------- Backups: progress ---------- */
 
 .sitecarry-run {

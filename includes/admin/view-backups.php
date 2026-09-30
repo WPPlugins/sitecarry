@@ -284,7 +284,7 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 					</div>
 					<div class="sitecarry-status-item <?php echo 'never' === $settings['notify'] ? 'is-warn' : 'is-good'; ?>">
 						<dt class="sitecarry-status-label"><?php esc_html_e( 'Alerts', 'sitecarry' ); ?></dt>
-						<dd><strong><?php echo esc_html( $status['notify'] ); ?></strong><span class="sitecarry-status-sub"><?php echo esc_html( 'never' === $settings['notify'] ? '' : $email_to ); ?></span></dd>
+						<dd><strong><?php echo esc_html( $status['notify'] ); ?></strong><span class="sitecarry-status-sub is-truncate" title="<?php echo esc_attr( 'never' === $settings['notify'] ? '' : $email_to ); ?>"><?php echo esc_html( 'never' === $settings['notify'] ? '' : $email_to ); ?></span></dd>
 					</div>
 				</dl>
 			</section>
