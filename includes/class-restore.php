@@ -360,6 +360,9 @@ final class Restore {
 			'files'      => 0,
 			'skipped'    => 0,
 			'swapped'    => false,
+			// The person pressing the button. A restore replaces the users table with the
+			// package's, and with it every login made since the package was taken.
+			'user'       => get_current_user_id(),
 			'log'        => array(),
 		);
 
@@ -379,6 +382,14 @@ final class Restore {
 		$state = self::state( $id );
 
 		if ( ! $state ) {
+			// A lock with no state behind it can never be carried on, and would hold
+			// the screen on a restore that does not exist until it ran out.
+			$running = self::running();
+
+			if ( ( $running['id'] ?? '' ) === $id ) {
+				self::release();
+			}
+
 			return new \WP_Error( 'sitecarry_restore_none', __( 'No restore is in progress.', 'sitecarry' ) );
 		}
 
@@ -729,6 +740,24 @@ final class Restore {
 			throw new \RuntimeException( __( 'The tables kept by an earlier restore could not be cleared, so this restore has not changed anything. Wait for them to expire, or ask your host to remove the scyold_ tables.', 'sitecarry' ) );
 		}
 
+		// A swap that signs the person doing it out for good is the lockout of 1.34.0
+		// in another form. It is found now, while nothing has changed and the scratch
+		// tables can simply be dropped, not after.
+		$user     = (int) ( $state['user'] ?? 0 );
+		$sessions = array();
+
+		if ( $user > 0 ) {
+			$problem = self::account_problem( $user );
+
+			if ( '' !== $problem ) {
+				self::drop_prefix( self::STAGE_PREFIX );
+
+				throw new \RuntimeException( $problem );
+			}
+
+			$sessions = get_user_meta( $user, 'session_tokens', true );
+		}
+
 		$live  = $wpdb->prefix;
 		$moves = array();
 		$args  = array();
@@ -788,7 +817,68 @@ final class Restore {
 
 		wp_cache_flush();
 
+		self::keep_session( $user, $sessions );
+
 		return $state;
+	}
+
+	/**
+	 * Whether the account doing the restore will still be able to administer the site
+	 * afterwards — read from the scratch tables, before they are swapped in.
+	 *
+	 * The package carries the users table as it was. An account made since then does
+	 * not exist in it, and one that was not an administrator then is not one now.
+	 *
+	 * @param int $user User id of the person restoring.
+	 * @return string Why not, or an empty string.
+	 */
+	private static function account_problem( $user ) {
+		global $wpdb;
+
+		$current = wp_get_current_user();
+
+		if ( ! $current->exists() || (int) $current->ID !== (int) $user ) {
+			return '';
+		}
+
+		$login = $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the scratch tables are this restore's own.
+			$wpdb->prepare( 'SELECT user_login FROM %i WHERE ID = %d', self::STAGE_PREFIX . 'users', $user )
+		);
+
+		$caps = maybe_unserialize(
+			$wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the scratch tables are this restore's own.
+				$wpdb->prepare( 'SELECT meta_value FROM %i WHERE user_id = %d AND meta_key = %s', self::STAGE_PREFIX . 'usermeta', $user, $wpdb->prefix . 'capabilities' )
+			)
+		);
+
+		if ( $login !== $current->user_login || ! is_array( $caps ) || empty( $caps['administrator'] ) ) {
+			return __( 'Nothing has been changed. The account you are signed in with was not an administrator in this backup, or did not exist yet, so restoring it would sign you out of your own site. Sign in with an account that was an administrator when the backup was taken and try again.', 'sitecarry' );
+		}
+
+		return '';
+	}
+
+	/**
+	 * Keeps the person who started the restore signed in.
+	 *
+	 * Their login lives in the users table, which has just been replaced by the
+	 * package's, where a login made after the backup does not exist. Without this the
+	 * very next request of the progress screen is refused and the files are never put
+	 * back, on a site that is shut to everyone else until the hold expires.
+	 *
+	 * @param int   $user     User id.
+	 * @param mixed $sessions What their session_tokens held before the swap.
+	 * @return void
+	 */
+	private static function keep_session( $user, $sessions ) {
+		if ( $user < 1 || ! is_array( $sessions ) || ! $sessions ) {
+			return;
+		}
+
+		$restored = get_user_meta( $user, 'session_tokens', true );
+
+		update_user_meta( $user, 'session_tokens', array_merge( is_array( $restored ) ? $restored : array(), $sessions ) );
+		wp_cache_delete( $user, 'user_meta' );
 	}
 
 	/**
@@ -1134,6 +1224,8 @@ final class Restore {
 			'error'   => (string) ( $state['error'] ?? '' ),
 			'swapped' => ! empty( $state['swapped'] ),
 			'safety'  => (string) $state['safety'],
+			'fetched' => (int) ( $state['fetched'] ?? 0 ),
+			'total'   => (int) ( $state['fetch']['bytes'] ?? 0 ),
 			'done'    => in_array( $state['step'], array( 'done', 'failed' ), true ),
 		);
 	}

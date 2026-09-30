@@ -15,6 +15,8 @@ use Dotance\Sitecarry\Job;
 use Dotance\Sitecarry\Notifier;
 use Dotance\Sitecarry\Paths;
 use Dotance\Sitecarry\Plugin;
+use Dotance\Sitecarry\Protection;
+use Dotance\Sitecarry\Review;
 use Dotance\Sitecarry\Runner;
 use Dotance\Sitecarry\Background;
 use Dotance\Sitecarry\Rehearsal;
@@ -79,6 +81,7 @@ final class Admin {
 		add_action( 'wp_ajax_sitecarry_restore', array( $this, 'ajax_restore' ) );
 		add_action( 'wp_ajax_sitecarry_restore_check', array( $this, 'ajax_restore_check' ) );
 		add_action( 'wp_ajax_sitecarry_clear_history', array( $this, 'ajax_clear_history' ) );
+		add_action( 'wp_ajax_sitecarry_review', array( $this, 'ajax_review' ) );
 		add_action( 'admin_post_sitecarry_download', array( $this, 'download' ) );
 		add_action( 'admin_post_sitecarry_installer', array( $this, 'download_installer' ) );
 		add_action( 'admin_post_sitecarry_settings', array( $this, 'save_settings' ) );
@@ -385,18 +388,31 @@ final class Admin {
 				// Lets the screen re-attach to a backup that is already running, which
 				// is what makes "you can close this tab" actually true.
 				'running' => $this->running_job_id(),
+				// A restore the last tab started and did not finish. Reopening this screen
+				// carries it on rather than leaving the site held shut.
+				'restoring' => (string) ( Restore::running()['id'] ?? '' ),
 				'i18n'    => array(
 					'starting'  => __( 'Starting…', 'sitecarry' ),
 					'failed'    => __( 'Backup failed', 'sitecarry' ),
 					'done'      => __( 'Backup complete', 'sitecarry' ),
 					'confirm'   => __( 'Delete this backup permanently?', 'sitecarry' ),
-					/* translators: %s: how long ago the backup was taken, e.g. "2 days ago". */
-					'restore'   => __( "Restore this site from the backup taken %s?\n\nEvery file and the whole database are replaced by what that package holds. Anything written since then is gone.", 'sitecarry' ),
+					/* translators: %s: when the backup was taken. */
+					'restoreTitle' => __( 'Restore this site from %s?', 'sitecarry' ),
+					/* translators: %s: when the backup was taken. */
+					'restoreLoss'  => __( 'Anything written since %s is gone. That includes posts, orders and form entries made after the backup.', 'sitecarry' ),
 					/* translators: 1: size of the package, 2: where it is stored. */
 					'fetching'  => __( 'This package is not on the server any more. About %1$s will be downloaded from %2$s first, which can take a few minutes.', 'sitecarry' ),
 					'restoring' => __( 'Restoring — leave this tab open.', 'sitecarry' ),
 					'restored'  => __( 'Restored. Reloading…', 'sitecarry' ),
-					'safety'    => __( 'Take a backup of the site as it is now first? This is the way back if the restore is not what you wanted.', 'sitecarry' ),
+					/* translators: %s: when the backup was taken. */
+					'restoreFrom' => __( 'From the package of %s', 'sitecarry' ),
+					'skipped'   => __( 'Skipped', 'sitecarry' ),
+					'failedSwapped' => __( 'The restore stopped after the database was swapped in, so the site is part old and part new. Run the restore again, or restore the safety backup that appears in the list.', 'sitecarry' ),
+					'failedClean' => __( 'The restore stopped before anything on the site was replaced, so the site is exactly as it was.', 'sitecarry' ),
+					'of'        => __( 'of', 'sitecarry' ),
+					'leaveOpen' => __( 'Leave this tab open', 'sitecarry' ),
+					'restoreStopped' => __( 'Restore stopped', 'sitecarry' ),
+					'restoreLost' => __( 'The restore may still be running. Reload this page to see where it stands: it picks up where it stopped.', 'sitecarry' ),
 					'forget'    => __( "Clear the activity history?
 
 The backups themselves are not touched — only the record of what has happened.", 'sitecarry' ),
@@ -953,6 +969,44 @@ The backups themselves are not touched — only the record of what has happened.
 	}
 
 	/**
+	 * What every screen's header says about the site, and the state behind it.
+	 *
+	 * @param array $packages Job id => manifest, newest first.
+	 * @param array $settings Stored settings.
+	 * @return array{0:string,1:array} Protection state, and the pill that shows it.
+	 */
+	private function protection( array $packages, array $settings ) {
+		$newest = $packages ? reset( $packages ) : array();
+		$state  = Protection::assess(
+			array(
+				'count'     => count( $packages ),
+				'last'      => isset( $newest['created_at'] ) ? (int) strtotime( (string) $newest['created_at'] ) : 0,
+				'frequency' => (string) $settings['frequency'],
+				'offsite'   => ! empty( $newest['remote']['key'] ),
+				'now'       => time(),
+			)
+		);
+
+		return array( $state, Protection::pill( $state ) );
+	}
+
+	/**
+	 * Records the answer to the review request.
+	 */
+	public function ajax_review() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$choice = isset( $_POST['choice'] ) ? sanitize_key( wp_unslash( $_POST['choice'] ) ) : '';
+
+		if ( ! Review::answer( $choice ) ) {
+			wp_send_json_error( array( 'message' => __( 'That answer was not understood.', 'sitecarry' ) ) );
+		}
+
+		wp_send_json_success();
+	}
+
+	/**
 	 * Whether this request is the redirect that follows a settings save.
 	 *
 	 * @return bool Whether a save just redirected back here.
@@ -999,6 +1053,12 @@ The backups themselves are not touched — only the record of what has happened.
 		// export into a restorable package, it is what the screen says instead.
 		$database_problem = Plugin::database_problem();
 
+		Review::touch();
+
+		$screen                 = self::MENU_SLUG;
+		list( $protect, $pill ) = $this->protection( $packages, $settings );
+		$review_due             = Review::due( Review::state(), time(), count( $packages ), ! empty( $status['rehearsal']['passed'] ) );
+
 		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-backups.php';
 	}
 
@@ -1013,6 +1073,11 @@ The backups themselves are not touched — only the record of what has happened.
 		$settings = Settings::all();
 		$saved    = $this->just_saved();
 		$next_run = Schedule::next_run();
+
+		Review::touch();
+
+		$screen            = 'sitecarry-settings';
+		list( , $pill ) = $this->protection( Chain::manifests(), $settings );
 
 		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-settings.php';
 	}
@@ -1033,8 +1098,14 @@ The backups themselves are not touched — only the record of what has happened.
 			$drive_error = $this->complete_drive();
 		}
 
-		$settings    = Settings::all();
-		$saved       = $this->just_saved();
+		$settings = Settings::all();
+		$saved    = $this->just_saved();
+		$packages = Chain::manifests();
+
+		Review::touch();
+
+		$screen            = 'sitecarry-storage';
+		list( , $pill ) = $this->protection( $packages, $settings );
 
 		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-storage.php';
 	}
@@ -1049,6 +1120,11 @@ The backups themselves are not touched — only the record of what has happened.
 
 		$settings = Settings::all();
 		$saved    = $this->just_saved();
+
+		Review::touch();
+
+		$screen            = 'sitecarry-notifications';
+		list( , $pill ) = $this->protection( Chain::manifests(), $settings );
 
 		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-notifications.php';
 	}

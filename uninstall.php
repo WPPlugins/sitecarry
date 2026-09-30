@@ -31,6 +31,7 @@ function sitecarry_uninstall_site() {
 	delete_option( 'sitecarry_restore_finished' );
 	delete_option( 'sitecarry_restore_swept' );
 	delete_option( 'sitecarry_restoring' );
+	delete_option( 'sitecarry_review' );
 
 	// Every hook the plugin schedules. A missed one leaves a cron event pointing
 	// at a class that no longer exists, which WordPress then fires for ever.

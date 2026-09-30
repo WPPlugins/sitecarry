@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.35.0
+Stable tag: 1.36.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,7 +34,9 @@ rolling a site back.
   connects in one click, or with a Google app of your own if you would rather keep
   the plugin's author out of it entirely
 * Restore straight from storage when the archives are no longer on the server
-* Email or Slack/Discord notification when a backup fails
+* Email or Slack/Discord notification when a backup fails. The email names every
+  detail of your newest backups — where they are, their checksum and, if you allow
+  it, the restore passphrase — so you have them even if the site will not open
 * Verify that a package is intact, from the admin or WP-CLI
 * **Rehearse a backup**, by hand or every week — import it into scratch tables, check
   the row count, prove the result would work as a site, and
@@ -76,6 +78,12 @@ Every package has its own restore passphrase, shown in the admin and kept out of
 the archive. The installer refuses to do anything without it, so an installer
 left behind on a server cannot be used by anyone else to overwrite the site. It
 also deletes itself and the archive when the restore finishes.
+
+== Bundled fonts ==
+
+The admin screens use Manrope and JetBrains Mono, both under the SIL Open Font
+License 1.1. They are shipped inside the plugin, in `assets/fonts`, and nothing is
+loaded from Google or any other host to draw them.
 
 == External services ==
 
@@ -186,7 +194,7 @@ passphrase is needed — you are already signed in as an administrator.
 What it does not touch: `wp-config.php`, your stored packages, and Sitecarry itself.
 The tables it replaced are kept for two days, so a change of mind is quick.
 
-If retention has already pruned the local archive, the same button still works: the
+If the archive is no longer on this server — a host clean-up, a file deleted by hand — the same button still works: the
 package is downloaded back from Google Drive, S3 or FTP first, verified, and only
 then restored. Nothing on the site is touched until it is here and proven.
 
@@ -366,6 +374,14 @@ file manager. The first page load afterwards puts the user roles back by itself;
 then log in as usual. Your content was restored correctly and nothing was lost:
 only the names of the role entries were wrong.
 
+= Does the notification email include my restore passphrase? =
+
+Yes by default, and you can turn it off under Sitecarry, Notifications. The passphrase
+lives only on your server and is not inside the archive, so a server that is lost takes
+it along; the email is the one copy that is not on it. It is never sent to Slack or
+Discord. The installer itself is never attached: it is made on the Backups screen and
+is never written to disk.
+
 = Can I restore while the site is live? =
 
 Yes, and visitors see a short "being restored" page while it runs — no file is
@@ -419,12 +435,28 @@ Screenshots, what is inside, the release history and answers to setup questions 
 
 == Screenshots ==
 
-1. Every package, whether it has been proven to restore, and what has actually happened over the past month — with one line at the top for the only question that matters: is this site protected right now.
-2. When backups run, how many are kept, and the weekly rehearsal that proves the newest one still restores.
-3. Sending finished packages to Google Drive, Amazon S3, anything that speaks the same protocol, or FTP — each with the set-up it honestly takes, and the error you get when you miss a step.
-4. Being told when a backup fails, by email or into Slack or Discord.
+1. Whether the site is protected right now, in one line, with every package, whether it has been proven to restore, where its copy lives, and what has happened over the past month.
+2. When backups run, how many are kept, the weekly rehearsal that proves the newest one still restores, and what goes into a package.
+3. Sending finished packages to Google Drive, Amazon S3, anything that speaks the same protocol, or FTP, with the copies already sent away listed beside it.
+4. Being told when a backup fails, by email or into Slack or Discord, and a preview of what the email says.
+5. Restore this site: what will be replaced, a safety backup of the site as it is now, and the checks made before anything changes.
+6. The notification email: your newest backups with where each is stored, its checksum and the restore passphrase, so the details are in your inbox even if the site will not open.
 
 == Changelog ==
+
+= 1.36.0 =
+* **A new look.** Every screen is redesigned. The header says whether the site is
+  protected, each package shows its proof and where its copy lives, and Restore
+  is a confirmation dialog followed by a screen that follows the six steps.
+* **The notification email carries everything** about your newest backups: where
+  each is stored, a link, its checksum and size, and the restore passphrase (an
+  option, on by default, and never sent to Slack or Discord). If the site will
+  not open, the details are already in your inbox.
+* A polite, dismissible request for a review appears on the Backups screen after
+  a week of use. It asks once, accepts "later" or "I already did", and nothing
+  is ever held back.
+* Reopening Backups during a restore now carries it on, as the readme said it
+  would. The plugin list shows the author as Dotance.
 
 = 1.35.0 =
 * **Important fix: restoring in 1.34.0 locked administrators out.** The restore
@@ -438,8 +470,8 @@ Screenshots, what is inside, the release history and answers to setup questions 
 * Fixed: after a restore finished, a site using a persistent object cache could
   keep showing "being restored" for up to an hour. The lock is now a file beside
   your packages, which the restore never replaces and no cache holds.
-* **Restores from storage, not just from the server.** When retention has pruned
-  the local archive, Restore downloads the package back from Google Drive, S3 or
+* **Restores from storage, not just from the server.** When the local archive is
+  gone, Restore downloads the package back from Google Drive, S3 or
   FTP first — in resumable slices, so a big package survives a short request
   limit — verifies it, and only then restores. Nothing on the site is touched
   until the archive is here and proven, and a half-arrived download is never
@@ -481,28 +513,12 @@ Screenshots, what is inside, the release history and answers to setup questions 
 * The importer that a rehearsal and a restore share now lives in one file, so the
   most dangerous code in the plugin has one source.
 
-= 1.33.0 =
-* Google Drive connects in one click. Creating a Google app of your own is still
-  there, and still the option that keeps everyone else out of it — but if you were
-  never going to do that, press Connect with Google and approve it at Google. Your
-  backups upload from your server straight to Drive either way; what passes through
-  dotance.com is the approval, and a token refresh about once an hour.
-
-= 1.32.0 =
-* The activity history can now be cleared, from a link in that card. Useful when a
-  site changes hands, or when the failures in it were all yours from testing. The
-  packages themselves are untouched — only the record of what has happened.
-
-= 1.31.2 =
-* Fixed: on sites large enough that a backup runs in more than one pass, the
-  finished archive could be written with an index length that was short by the
-  last few entries, and no zip reader would open it — "zip error 21". The length
-  now comes from the running total the packer keeps rather than from the
-  filesystem, whose answer can lag behind on some hosts. Verify and rehearse
-  caught this every time; existing packages that fail to verify should be
-  replaced with a fresh backup.
-
 == Upgrade Notice ==
+
+= 1.36.0 =
+A redesigned admin, a safer Restore screen, and notification emails that carry the
+details of your newest backups. The restore passphrase is included unless you turn it
+off under Notifications.
 
 = 1.35.0 =
 Fixes a 1.34.0 restore that left administrators unable to open wp-admin. Update

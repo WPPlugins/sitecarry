@@ -55,7 +55,13 @@
 			} )
 			.then( function ( json ) {
 				if ( ! json || ! json.success ) {
-					throw new Error( ( json && json.data && json.data.message ) || data.i18n.failed );
+					var failure = new Error( ( json && json.data && json.data.message ) || data.i18n.failed );
+
+					// A restore that stopped says whether the database had already
+					// been swapped, and that changes what the screen must tell you.
+					failure.data = json && json.data ? json.data : null;
+
+					throw failure;
 				}
 
 				return json.data;
@@ -327,21 +333,204 @@
 	} );
 
 	/*
-	 * A rehearsal imports the whole database, so it cannot finish inside one
-	 * request on any site worth backing up. The browser starts it once and then
-	 * polls the same endpoint until it reports done, exactly as a backup does.
+	 * Restoring. A confirmation in a real dialog, then a screen of its own that follows
+	 * the job step by step. The server does a slice per request, so the browser keeps
+	 * asking until it says it is done — and asks again on the next visit if the tab was
+	 * closed, which is what makes "it picks up where it stopped" true.
 	 */
+	var dialog     = document.getElementById( 'sitecarry-restore-dialog' );
+	var browse     = document.getElementById( 'sitecarry-browse' );
+	var panel      = document.getElementById( 'sitecarry-restore-panel' );
+	var stepOrder  = [ 'download', 'safety', 'database', 'swap', 'files', 'finish' ];
+	var stepItems  = panel ? Array.prototype.slice.call( panel.querySelectorAll( '#sitecarry-stepper li' ) ) : [];
+	var restoreEls = {};
+
+	[ 'step', 'bytes', 'bar', 'fill', 'log', 'fail', 'fail-text', 'reload', 'badge', 'from' ].forEach( function ( name ) {
+		restoreEls[ name ] = document.getElementById( 'sitecarry-restore-' + name );
+	} );
+
+	var skipBefore = 0;
+	var firstSeen  = false;
+
+	/**
+	 * @param {number} bytes Size in bytes.
+	 * @return {string} A size a person can read.
+	 */
+	function formatBytes( bytes ) {
+		var units = [ 'KB', 'MB', 'GB', 'TB' ];
+		var unit  = -1;
+
+		if ( bytes < 1024 ) {
+			return bytes + ' B';
+		}
+
+		do {
+			bytes /= 1024;
+			unit++;
+		} while ( bytes >= 1024 && unit < units.length - 1 );
+
+		return bytes.toFixed( bytes < 100 ? 1 : 0 ) + ' ' + units[ unit ];
+	}
+
+	/**
+	 * Draws one progress payload onto the restore screen.
+	 *
+	 * @param {Object} state What the server reported.
+	 */
+	function paintRestore( state ) {
+		var done = 'done' === state.step;
+		var at   = done ? stepOrder.length : stepOrder.indexOf( state.step );
+
+		// Steps before the first one seen were never going to run — no download when
+		// the archive is on the server, no safety backup when it was declined.
+		if ( ! firstSeen && at > -1 ) {
+			skipBefore = at < stepOrder.length ? at : 0;
+			firstSeen  = true;
+		}
+
+		stepItems.forEach( function ( item, index ) {
+			var cls = '';
+
+			if ( index < skipBefore ) {
+				cls = 'is-skip';
+			} else if ( index < at ) {
+				cls = 'is-done';
+			} else if ( index === at ) {
+				cls = 'is-current';
+			}
+
+			item.className = cls;
+
+			if ( 'is-skip' === cls ) {
+				item.title = data.i18n.skipped;
+			} else {
+				item.removeAttribute( 'title' );
+			}
+		} );
+
+		restoreEls.step.textContent = done ? data.i18n.restored : state.label;
+
+		// Only a download has a size to count against. Everything else is shown as
+		// moving, which is honest: the steps after it do not know their own length.
+		var counting = 'download' === state.step && state.total > 0;
+
+		restoreEls.bytes.textContent = counting ? formatBytes( state.fetched ) + ' ' + data.i18n.of + ' ' + formatBytes( state.total ) : '';
+		restoreEls.bar.classList.toggle( 'is-indeterminate', ! counting && ! done );
+		restoreEls.fill.style.width = done ? '100%' : ( counting ? Math.min( 100, Math.round( state.fetched / state.total * 100 ) ) + '%' : '' );
+
+		restoreEls.log.innerHTML = '';
+
+		( state.log || [] ).forEach( function ( line ) {
+			var item = document.createElement( 'li' );
+
+			item.textContent = line;
+			restoreEls.log.appendChild( item );
+		} );
+
+		panel.querySelector( '.sitecarry-before-swap' ).hidden = !! state.swapped;
+		panel.querySelector( '.sitecarry-after-swap' ).hidden = ! state.swapped;
+	}
+
+	/**
+	 * Shows the restore screen in place of the list.
+	 *
+	 * @param {string} when When the package was taken, or an empty string.
+	 */
+	function openRestoreScreen( when ) {
+		browse.hidden = true;
+		panel.hidden = false;
+		restoreEls.fail.hidden = true;
+		restoreEls.reload.hidden = true;
+		restoreEls.from.textContent = when ? data.i18n.restoreFrom.replace( '%s', when ) : '';
+		restoreEls.step.textContent = data.i18n.restoring;
+		restoreEls.badge.className = 'sitecarry-state is-warn';
+		restoreEls.badge.textContent = data.i18n.leaveOpen;
+		firstSeen = false;
+
+		if ( startButton ) {
+			startButton.disabled = true;
+		}
+
+		window.scrollTo( 0, 0 );
+	}
+
+	/**
+	 * Follows a restore to the end.
+	 *
+	 * @param {string}  id     Package id.
+	 * @param {boolean} start  Whether this call begins it.
+	 * @param {boolean} safety Whether to take a safety backup first.
+	 * @return {Promise} Settles when it finishes or stops.
+	 */
+	function driveRestore( id, start, safety ) {
+		var body = start ? { id: id, start: '1', safety: safety ? '1' : '' } : { id: id };
+
+		return post( 'restore', body ).then( function ( state ) {
+			paintRestore( state );
+
+			if ( ! state.done ) {
+				return driveRestore( id, false, false );
+			}
+
+			restoreEls.badge.className = 'sitecarry-state is-ok';
+			restoreEls.badge.textContent = data.i18n.restored;
+
+			// The page itself came from the site that has just been replaced, so
+			// nothing on it can be trusted any more.
+			window.setTimeout( function () {
+				window.location.reload();
+			}, 1500 );
+		} );
+	}
+
+	/**
+	 * @param {Error} error What stopped the restore; `data` is set when the server said so.
+	 */
+	function restoreStopped( error ) {
+		var info = error.data;
+
+		stepItems.forEach( function ( item ) {
+			if ( 'is-current' === item.className ) {
+				item.className = 'is-failed';
+			}
+		} );
+
+		restoreEls.bar.classList.remove( 'is-indeterminate' );
+		restoreEls.badge.className = 'sitecarry-state is-warn';
+		restoreEls.badge.textContent = data.i18n.restoreStopped;
+		restoreEls.fail.hidden = false;
+
+		// Saying the site is untouched is only true when the server said where it
+		// stopped. A dropped connection says nothing, and must not claim it.
+		restoreEls['fail-text'].textContent = error.message + ' ' + (
+			info ? ( info.swapped ? data.i18n.failedSwapped : data.i18n.failedClean ) : data.i18n.restoreLost
+		);
+
+		restoreEls.reload.hidden = false;
+	}
+
+	if ( panel ) {
+		restoreEls.reload.addEventListener( 'click', function () {
+			window.location.reload();
+		} );
+
+		// A restore left running by a tab that was closed.
+		if ( data.restoring ) {
+			openRestoreScreen( '' );
+
+			driveRestore( data.restoring, false, false ).catch( restoreStopped );
+		}
+	}
+
 	document.addEventListener( 'click', function ( event ) {
 		var button = event.target.closest( '.sitecarry-restore' );
 
-		if ( ! button ) {
+		if ( ! button || ! dialog ) {
 			return;
 		}
 
-		var id    = button.dataset.id;
-		var panel = document.getElementById( 'sitecarry-restore-panel' );
-		var step  = document.getElementById( 'sitecarry-restore-step' );
-		var log   = document.getElementById( 'sitecarry-restore-log' );
+		var id   = button.dataset.id;
+		var when = button.dataset.when;
 
 		button.disabled = true;
 
@@ -349,68 +538,55 @@
 		// after someone has agreed to replace their site.
 		post( 'restore_check', { id: id } )
 			.then( function ( check ) {
+				button.disabled = false;
+
 				if ( ! check.ok ) {
-					button.disabled = false;
 					showError( check.problems.join( ' ' ) );
 					return;
 				}
 
-				var question = data.i18n.restore.replace( '%s', button.dataset.when );
+				showError( '' );
 
-				if ( check.download && check.download.size ) {
-					question += '\n\n' + data.i18n.fetching
+				var fetchBox = document.getElementById( 'sitecarry-dialog-fetch' );
+
+				document.getElementById( 'sitecarry-dialog-title' ).textContent = data.i18n.restoreTitle.replace( '%s', when );
+				document.getElementById( 'sitecarry-dialog-loss' ).textContent = data.i18n.restoreLoss.replace( '%s', when );
+				document.getElementById( 'sitecarry-restore-safety' ).checked = true;
+
+				// Said before anyone agrees: fetching the package first takes minutes
+				// longer and uses bandwidth.
+				fetchBox.hidden = ! ( check.download && check.download.size );
+
+				if ( ! fetchBox.hidden ) {
+					fetchBox.querySelector( 'span' ).textContent = data.i18n.fetching
 						.replace( '%1$s', check.download.size )
 						.replace( '%2$s', check.download.where );
 				}
 
-				if ( ! window.confirm( question ) ) {
-					button.disabled = false;
-					return;
-				}
-
-				var safety = window.confirm( data.i18n.safety );
-
-				panel.hidden = false;
-				log.innerHTML = '';
-				step.textContent = data.i18n.restoring;
-				showError( '' );
-
-				function drive( start ) {
-					return post( 'restore', start ? { id: id, start: '1', safety: safety ? '1' : '' } : { id: id } )
-						.then( function ( state ) {
-							step.textContent = state.label;
-
-							log.innerHTML = '';
-
-							( state.log || [] ).forEach( function ( line ) {
-								var item = document.createElement( 'li' );
-								item.textContent = line;
-								log.appendChild( item );
-							} );
-
-							if ( ! state.done ) {
-								return drive( false );
-							}
-
-							step.textContent = data.i18n.restored;
-
-							// The page itself came from the site that has just been
-							// replaced, so nothing on it can be trusted any more.
-							window.setTimeout( function () {
-								window.location.reload();
-							}, 1500 );
-						} );
-				}
-
-				return drive( true );
+				dialog.dataset.id = id;
+				dialog.dataset.when = when;
+				dialog.showModal();
 			} )
 			.catch( function ( error ) {
 				button.disabled = false;
-				step.textContent = '';
 				showError( error.message );
 			} );
 	} );
 
+	if ( dialog ) {
+		document.getElementById( 'sitecarry-restore-cancel' ).addEventListener( 'click', function () {
+			dialog.close();
+		} );
+
+		document.getElementById( 'sitecarry-restore-go' ).addEventListener( 'click', function () {
+			var safety = document.getElementById( 'sitecarry-restore-safety' ).checked;
+
+			dialog.close();
+			openRestoreScreen( dialog.dataset.when );
+
+			driveRestore( dialog.dataset.id, true, safety ).catch( restoreStopped );
+		} );
+	}
 	document.addEventListener( 'click', function ( event ) {
 		var button = event.target.closest( '.sitecarry-rehearse' );
 
@@ -497,11 +673,17 @@
 
 	// Only the chosen destination's fields are shown. They stay in the form either
 	// way — hiding a field must not silently change what a save stores.
-	var destination = document.querySelector( '[data-sitecarry-toggle]' );
+	var destinations = document.querySelectorAll( '[data-sitecarry-toggle]' );
 
-	if ( destination ) {
+	if ( destinations.length ) {
 		var showDestination = function () {
-			var chosen = destination.value;
+			var chosen = '';
+
+			Array.prototype.forEach.call( destinations, function ( radio ) {
+				if ( radio.checked ) {
+					chosen = radio.value;
+				}
+			} );
 
 			Array.prototype.forEach.call(
 				document.querySelectorAll( '.sitecarry-destination' ),
@@ -512,7 +694,10 @@
 			);
 		};
 
-		destination.addEventListener( 'change', showDestination );
+		Array.prototype.forEach.call( destinations, function ( radio ) {
+			radio.addEventListener( 'change', showDestination );
+		} );
+
 		showDestination();
 	}
 
@@ -544,6 +729,26 @@
 			open.open = false;
 		} );
 	} );
+	// The review card only asks, and accepts any answer. It is hidden as soon as it is
+	// answered; the "Leave a review" link also opens WordPress.org in its own tab.
+	document.addEventListener( 'click', function ( event ) {
+		var answer = event.target.closest( '[data-review]' );
+
+		if ( ! answer ) {
+			return;
+		}
+
+		post( 'review', { choice: answer.dataset.review } )
+			.then( function () {
+				var card = document.getElementById( 'sitecarry-review' );
+
+				if ( card ) {
+					card.hidden = true;
+				}
+			} )
+			.catch( function () {} );
+	} );
+
 	var forget = document.getElementById( 'sitecarry-forget' );
 
 	if ( forget ) {

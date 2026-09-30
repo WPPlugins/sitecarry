@@ -63,7 +63,7 @@ final class Settings {
 			'drive_refresh_token',
 			'drive_folder',
 		),
-		'notify'  => array( 'notify', 'notify_email', 'notify_webhook' ),
+		'notify'  => array( 'notify', 'notify_email', 'notify_webhook', 'notify_passphrase' ),
 	);
 
 	/**
@@ -119,6 +119,10 @@ final class Settings {
 			'notify'          => 'failures',
 			'notify_email'    => '',
 			'notify_webhook'  => '',
+			// On: the email carries the restore passphrase. It lives only on this
+			// server, so a server that is gone takes it along — and the email is the
+			// one copy that is not on that server. Never sent to Slack or Discord.
+			'notify_passphrase' => true,
 		);
 	}
 
@@ -292,6 +296,7 @@ final class Settings {
 			'notify'          => in_array( $notify, Notifier::MODES, true ) ? $notify : $defaults['notify'],
 			'notify_email'    => self::email( isset( $raw['notify_email'] ) ? (string) $raw['notify_email'] : '' ),
 			'notify_webhook'  => self::webhook( isset( $raw['notify_webhook'] ) ? (string) $raw['notify_webhook'] : '' ),
+			'notify_passphrase' => ! empty( $raw['notify_passphrase'] ),
 		);
 	}
 

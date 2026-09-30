@@ -4,9 +4,13 @@
  *
  * @package Sitecarry
  *
- * @var array $settings Stored settings.
- * @var bool  $saved    Whether settings were just saved.
+ * @var array  $settings Stored settings.
+ * @var bool   $saved    Whether settings were just saved.
+ * @var string $screen   Menu slug.
+ * @var array  $pill     Header pill.
  */
+
+use Dotance\Sitecarry\Admin\Icons;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -19,85 +23,131 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound
 
+$modes = array(
+	'failures' => array(
+		__( 'Only when a backup fails', 'sitecarry' ),
+		__( 'The setting that stays read. Failures only is the useful setting: a message after every successful backup stops being read within a fortnight — and the one that mattered goes unread with it.', 'sitecarry' ),
+	),
+	'always'   => array(
+		__( 'After every backup', 'sitecarry' ),
+		__( 'A message per run, success or failure.', 'sitecarry' ),
+	),
+	'never'    => array(
+		__( 'Never', 'sitecarry' ),
+		__( 'Check the Backups screen yourself.', 'sitecarry' ),
+	),
+);
+
+$site = (string) get_bloginfo( 'name' );
+
 ?>
 <div class="wrap sitecarry-wrap">
-	<header class="sitecarry-head">
-		<div>
-			<h1><?php esc_html_e( 'Notifications', 'sitecarry' ); ?></h1>
-			<p class="sitecarry-lede"><?php esc_html_e( 'A backup that stops running is only a problem once you need it. This is how you find out sooner.', 'sitecarry' ); ?></p>
-		</div>
-		<span class="sitecarry-version"><?php echo esc_html( 'Sitecarry ' . SITECARRY_VERSION ); ?></span>
-	</header>
+	<?php require SITECARRY_PLUGIN_DIR . 'includes/admin/partial-header.php'; ?>
 
-	<?php if ( $saved ) : ?>
-		<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Settings saved.', 'sitecarry' ); ?></p></div>
-	<?php endif; ?>
-
-	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+	<form class="sitecarry-main" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 		<input type="hidden" name="action" value="sitecarry_settings">
 		<input type="hidden" name="screen" value="sitecarry-notifications">
 		<?php wp_nonce_field( 'sitecarry_settings' ); ?>
 
-		<section class="sitecarry-card sitecarry-section">
-			<div class="sitecarry-section-intro">
-				<h2><?php esc_html_e( 'Where to send it', 'sitecarry' ); ?></h2>
-				<p><?php esc_html_e( 'Email from this site, a Slack or Discord channel, or both. Failures only is the setting that stays read.', 'sitecarry' ); ?></p>
+		<div class="sitecarry-title">
+			<div>
+				<h1><?php esc_html_e( 'Notifications', 'sitecarry' ); ?></h1>
+				<p class="sitecarry-lede"><?php esc_html_e( 'A backup that stops running is only a problem once you need it. This is how you find out sooner.', 'sitecarry' ); ?></p>
 			</div>
-			<div class="sitecarry-section-body">
-		<table class="form-table" role="presentation">
-			<tr>
-				<th scope="row"><label for="scy-notify"><?php esc_html_e( 'Notify me', 'sitecarry' ); ?></label></th>
-				<td>
-					<select name="notify" id="scy-notify">
-						<option value="failures" <?php selected( $settings['notify'], 'failures' ); ?>>
-							<?php esc_html_e( 'Only when a backup fails', 'sitecarry' ); ?>
-						</option>
-						<option value="always" <?php selected( $settings['notify'], 'always' ); ?>>
-							<?php esc_html_e( 'After every backup', 'sitecarry' ); ?>
-						</option>
-						<option value="never" <?php selected( $settings['notify'], 'never' ); ?>>
-							<?php esc_html_e( 'Never', 'sitecarry' ); ?>
-						</option>
-					</select>
-					<p class="description">
-						<?php esc_html_e( 'Failures only is the useful setting. A message after every successful backup stops being read within a fortnight — and the one that mattered goes unread with it.', 'sitecarry' ); ?>
-					</p>
-				</td>
-			</tr>
-			<tr>
-				<th scope="row"><label for="scy-notify-email"><?php esc_html_e( 'Email', 'sitecarry' ); ?></label></th>
-				<td>
-					<input type="email" name="notify_email" id="scy-notify-email" class="regular-text"
-						value="<?php echo esc_attr( (string) $settings['notify_email'] ); ?>"
-						placeholder="<?php echo esc_attr( (string) get_option( 'admin_email' ) ); ?>">
-					<p class="description"><?php esc_html_e( 'Leave empty to use the site administrator address.', 'sitecarry' ); ?></p>
-				</td>
-			</tr>
-			<tr>
-				<th scope="row"><label for="scy-notify-webhook"><?php esc_html_e( 'Slack or Discord', 'sitecarry' ); ?></label></th>
-				<td>
-					<input type="url" name="notify_webhook" id="scy-notify-webhook" class="regular-text"
-						value="<?php echo esc_attr( (string) $settings['notify_webhook'] ); ?>"
-						placeholder="https://hooks.slack.com/services/…">
-					<p class="description">
-						<?php esc_html_e( 'Optional incoming webhook URL. Slack and Discord URLs both work — paste either. HTTPS only, since the message names the site and can quote an error.', 'sitecarry' ); ?>
-					</p>
-				</td>
-			</tr>
-			<tr>
-				<th scope="row"><?php esc_html_e( 'Check it works', 'sitecarry' ); ?></th>
-				<td>
-					<button type="button" class="button" id="sitecarry-test-notify">
-						<?php esc_html_e( 'Send a test', 'sitecarry' ); ?>
-					</button>
-					<span id="sitecarry-notify-result" class="sitecarry-test-result"></span>
-					<p class="description"><?php esc_html_e( 'Uses the saved settings, so save first.', 'sitecarry' ); ?></p>
-				</td>
-			</tr>
-		</table>
-			</div>
-		</section>
+		</div>
 
-		<div class="sitecarry-save"><?php submit_button( __( 'Save settings', 'sitecarry' ) ); ?></div>
+		<?php if ( $saved ) : ?>
+			<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Settings saved.', 'sitecarry' ); ?></p></div>
+		<?php endif; ?>
+
+		<div class="sitecarry-cols">
+			<section class="sitecarry-card sitecarry-col">
+				<div>
+					<h2><?php esc_html_e( 'Where to send it', 'sitecarry' ); ?></h2>
+					<p class="sitecarry-card-sub"><?php esc_html_e( 'Email from this site, a Slack or Discord channel, or both. Failures only is the setting that stays read.', 'sitecarry' ); ?></p>
+				</div>
+
+				<div class="sitecarry-options" role="radiogroup" aria-label="<?php esc_attr_e( 'Notify me', 'sitecarry' ); ?>">
+					<?php foreach ( $modes as $value => $mode ) : ?>
+						<label class="sitecarry-option">
+							<input type="radio" name="notify" value="<?php echo esc_attr( $value ); ?>" <?php checked( $settings['notify'], $value ); ?>>
+							<span class="sitecarry-option-text">
+								<strong>
+									<?php echo esc_html( $mode[0] ); ?>
+									<?php if ( 'failures' === $value ) : ?>
+										<span class="sitecarry-pill is-tint"><?php esc_html_e( 'Recommended', 'sitecarry' ); ?></span>
+									<?php endif; ?>
+								</strong>
+								<span><?php echo esc_html( $mode[1] ); ?></span>
+							</span>
+						</label>
+					<?php endforeach; ?>
+				</div>
+
+				<div class="sitecarry-fields">
+					<label class="sitecarry-field"><span><?php esc_html_e( 'Email', 'sitecarry' ); ?></span>
+						<input type="email" name="notify_email" id="scy-notify-email"
+							value="<?php echo esc_attr( (string) $settings['notify_email'] ); ?>"
+							placeholder="<?php echo esc_attr( (string) get_option( 'admin_email' ) ); ?>">
+						<span class="sitecarry-hint"><?php esc_html_e( 'Leave empty to use the site administrator address.', 'sitecarry' ); ?></span></label>
+					<label class="sitecarry-field"><span><?php esc_html_e( 'Slack or Discord', 'sitecarry' ); ?></span>
+						<input type="url" name="notify_webhook" id="scy-notify-webhook"
+							value="<?php echo esc_attr( (string) $settings['notify_webhook'] ); ?>"
+							placeholder="https://hooks.slack.com/services/…">
+						<span class="sitecarry-hint"><?php esc_html_e( 'Optional incoming webhook URL. Slack and Discord URLs both work — paste either. HTTPS only, since the message names the site and can quote an error.', 'sitecarry' ); ?></span></label>
+				</div>
+
+				<div class="sitecarry-row">
+					<div class="sitecarry-row-text">
+						<strong><label for="scy-notify-passphrase"><?php esc_html_e( 'Include the restore passphrase in the email', 'sitecarry' ); ?></label></strong>
+						<span><?php esc_html_e( 'The passphrase lives only on this server, so a server that is lost takes it along. The email is the one copy that is not on it. It is never sent to Slack or Discord.', 'sitecarry' ); ?></span>
+					</div>
+					<input class="sitecarry-toggle" type="checkbox" name="notify_passphrase" id="scy-notify-passphrase" value="1" <?php checked( ! empty( $settings['notify_passphrase'] ) ); ?>>
+				</div>
+
+				<div class="sitecarry-row">
+					<div class="sitecarry-row-text">
+						<strong><?php esc_html_e( 'Check it works', 'sitecarry' ); ?></strong>
+						<span><?php esc_html_e( 'Uses the saved settings, so save first.', 'sitecarry' ); ?></span>
+					</div>
+					<div class="sitecarry-row-control">
+						<button type="button" class="sitecarry-btn" id="sitecarry-test-notify"><?php Icons::render( 'send', 16, 2.2 ); ?><?php esc_html_e( 'Send a test', 'sitecarry' ); ?></button>
+					</div>
+				</div>
+				<span id="sitecarry-notify-result" class="sitecarry-test-result" role="status" aria-live="polite"></span>
+			</section>
+
+			<aside class="sitecarry-mail">
+				<p class="sitecarry-mail-eyebrow"><?php esc_html_e( 'What an email looks like', 'sitecarry' ); ?></p>
+				<div class="sitecarry-mail-card">
+					<div class="sitecarry-mail-head">
+						<span>
+							<?php
+							/* translators: %s: the site name. */
+							echo esc_html( sprintf( __( 'From %s', 'sitecarry' ), $site ) );
+							?>
+						</span>
+						<strong>
+							<?php
+							/* translators: %s: the site name. */
+							echo esc_html( sprintf( __( '[Backup failed] %s', 'sitecarry' ), $site ) );
+							?>
+						</strong>
+					</div>
+					<div class="sitecarry-mail-body">
+						<span class="sitecarry-pill is-bad sitecarry-self-start"><?php Icons::render( 'alert', 13, 2.4 ); ?><?php esc_html_e( 'Backup failed', 'sitecarry' ); ?></span>
+						<p><?php esc_html_e( 'The backup did not finish. It stopped while uploading, and says why:', 'sitecarry' ); ?></p>
+						<pre class="sitecarry-code"><?php esc_html_e( 'Google Drive rejected the request (HTTP 403): the storage quota is full.', 'sitecarry' ); ?></pre>
+						<p><?php esc_html_e( 'Below that, every message lists your newest backups: when each was taken, its size, where it is stored and a link to the file, its checksum, and the restore passphrase. So if the site itself will not open, everything needed to find the backup is already in your inbox.', 'sitecarry' ); ?></p>
+						<p class="sitecarry-card-sub"><?php esc_html_e( 'Installer.php is made on the Backups screen and is never attached to an email, so download it while the site still works.', 'sitecarry' ); ?></p>
+					</div>
+				</div>
+			</aside>
+		</div>
+
+		<div class="sitecarry-savebar">
+			<span class="sitecarry-savebar-note"><?php esc_html_e( 'Changes apply when you save.', 'sitecarry' ); ?></span>
+			<button type="submit" class="sitecarry-btn sitecarry-btn-primary"><?php esc_html_e( 'Save settings', 'sitecarry' ); ?></button>
+		</div>
 	</form>
 </div>

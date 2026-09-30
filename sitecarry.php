@@ -3,10 +3,10 @@
  * Plugin Name:       Sitecarry
  * Plugin URI:        https://dotance.com/plugins/sitecarry/
  * Description:       Backup, clone and migrate any WordPress site — files and database in one restorable package.
- * Version:           1.35.0
+ * Version:           1.36.0
  * Requires at least: 6.2
  * Requires PHP:      7.4
- * Author:            Usman
+ * Author:            Dotance
  * Author URI:        https://dotance.com
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SITECARRY_VERSION', '1.35.0' );
+define( 'SITECARRY_VERSION', '1.36.0' );
 define( 'SITECARRY_PLUGIN_FILE', __FILE__ );
 define( 'SITECARRY_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SITECARRY_PLUGIN_URL', plugin_dir_url( __FILE__ ) );

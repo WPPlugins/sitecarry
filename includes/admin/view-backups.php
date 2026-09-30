@@ -10,9 +10,16 @@
  * @var int    $next_run UTC timestamp of the next scheduled backup, or null.
  * @var array  $status   Summary for the strip at the top.
  * @var string $database_problem Why backups are unavailable here, or an empty string.
+ * @var string $protect  One of the Protection constants.
+ * @var array  $pill     label and tone for the header.
+ * @var bool   $review_due Whether the review request is worth showing.
  */
 
+use Dotance\Sitecarry\Admin\Icons;
+use Dotance\Sitecarry\Paths;
 use Dotance\Sitecarry\Plugin;
+use Dotance\Sitecarry\Protection;
+use Dotance\Sitecarry\Review;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -35,508 +42,704 @@ $format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
  */
 $brief = 'j M, ' . get_option( 'time_format' );
 
-/*
- * One mark, meaning the same thing everywhere on the screen: good, needs
- * attention, or failed. The ledger, the package tags and the activity timeline
- * all use it, so a reader learns it once.
- */
-$dot = '<span class="sitecarry-dot" aria-hidden="true"></span>';
+$proven = $status['rehearsal'] && ! empty( $status['rehearsal']['passed'] );
+
+$bytes_total = 0;
+
+foreach ( $packages as $manifest ) {
+	$bytes_total += isset( $manifest['archive']['bytes'] ) ? (int) $manifest['archive']['bytes'] : 0;
+}
+
+$frequencies = array(
+	'off'        => __( 'Manual only', 'sitecarry' ),
+	'hourly'     => __( 'Every hour', 'sitecarry' ),
+	'twicedaily' => __( 'Twice a day', 'sitecarry' ),
+	'daily'      => __( 'Daily, site time', 'sitecarry' ),
+	'weekly'     => __( 'Weekly, site time', 'sitecarry' ),
+);
+
+// What the hero says, by state. The wording is what makes the header pill believable.
+$ago = $status['last'] ? human_time_diff( $status['last'] ) : '';
+
+switch ( $protect ) {
+	case Protection::OK:
+		$hero_title = __( 'Your site is protected', 'sitecarry' );
+		$hero_text  = $proven
+			? sprintf(
+				/* translators: 1: how long ago the last backup was, 2: where copies go, 3: how long ago a restore was last proven. */
+				__( 'Backed up %1$s ago, copied to %2$s, and proven to restore %3$s ago.', 'sitecarry' ),
+				$ago,
+				$status['destination'],
+				human_time_diff( $status['rehearsal']['when'] )
+			)
+			: sprintf(
+				/* translators: 1: how long ago the last backup was, 2: where copies go. */
+				__( 'Backed up %1$s ago and copied to %2$s. No restore has been rehearsed yet.', 'sitecarry' ),
+				$ago,
+				$status['destination']
+			);
+		break;
+	case Protection::STALE:
+		$hero_title = __( 'Your newest backup is out of date', 'sitecarry' );
+		$hero_text  = sprintf(
+			/* translators: %s: how long ago the last backup was. */
+			__( 'The last one was taken %s ago, which is longer than the schedule says it should be. Check that scheduled tasks are running.', 'sitecarry' ),
+			$ago
+		);
+		break;
+	case Protection::LOCAL:
+		$hero_title = __( 'Your backups only exist on this server', 'sitecarry' );
+		$hero_text  = __( 'If the server is lost, so are they. Choose somewhere to send copies under Storage.', 'sitecarry' );
+		break;
+	default:
+		$hero_title = __( 'Your site is not protected yet', 'sitecarry' );
+		$hero_text  = __( 'No backup has been taken. Press Create backup to take the first one.', 'sitecarry' );
+}
+
+$rehearsal_when = '';
+
+if ( $status['rehearsal'] && isset( $packages[ $status['rehearsal']['id'] ]['created_at'] ) ) {
+	$rehearsal_when = wp_date( 'j M', strtotime( (string) $packages[ $status['rehearsal']['id'] ]['created_at'] ) );
+}
+
+$email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settings['notify_email'] : (string) get_option( 'admin_email' );
 
 ?>
 <div class="wrap sitecarry-wrap">
-	<header class="sitecarry-head">
-		<div>
-			<h1><?php esc_html_e( 'Backups', 'sitecarry' ); ?></h1>
-			<p class="sitecarry-lede"><?php esc_html_e( 'Every package this site has, and whether it can be trusted.', 'sitecarry' ); ?></p>
-		</div>
-		<span class="sitecarry-version"><?php echo esc_html( 'Sitecarry ' . SITECARRY_VERSION ); ?></span>
-	</header>
+	<?php require SITECARRY_PLUGIN_DIR . 'includes/admin/partial-header.php'; ?>
 
-	<?php
-	/*
-	 * The question this screen exists to answer, before anything else: is this
-	 * site protected right now? Five facts, each with its state marked.
-	 */
-	$proven = $status['rehearsal'] && ! empty( $status['rehearsal']['passed'] );
-	?>
-	<dl class="sitecarry-status">
-		<div class="sitecarry-status-item <?php echo $status['last'] ? 'is-good' : 'is-warn'; ?>">
-			<dt class="sitecarry-status-label"><?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?><?php esc_html_e( 'Last backup', 'sitecarry' ); ?></dt>
-			<dd><strong class="<?php echo $status['last'] ? '' : 'sitecarry-warn'; ?>">
-				<?php
-				echo esc_html(
-					$status['last']
-						? sprintf(
-							/* translators: %s: human-readable time difference, e.g. "2 hours". */
-							__( '%s ago', 'sitecarry' ),
-							human_time_diff( $status['last'] )
-						)
-						: __( 'Never', 'sitecarry' )
-				);
-				?>
-			</strong></dd>
+	<div class="sitecarry-main">
+		<div class="sitecarry-title">
+			<div>
+				<h1><?php esc_html_e( 'Backups', 'sitecarry' ); ?></h1>
+				<p class="sitecarry-lede"><?php esc_html_e( 'Every package this site has, and whether it can be trusted.', 'sitecarry' ); ?></p>
+			</div>
+			<div class="sitecarry-title-actions">
+				<button type="button" class="sitecarry-btn sitecarry-btn-primary sitecarry-btn-big" id="sitecarry-start"<?php disabled( '' !== $database_problem ); ?>>
+					<?php Icons::render( 'plus', 17, 2.4 ); ?>
+					<?php esc_html_e( 'Create backup', 'sitecarry' ); ?>
+				</button>
+			</div>
 		</div>
-		<div class="sitecarry-status-item <?php echo $status['next'] ? 'is-good' : 'is-warn'; ?>">
-			<dt class="sitecarry-status-label"><?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?><?php esc_html_e( 'Next scheduled', 'sitecarry' ); ?></dt>
-			<dd><strong class="<?php echo $status['next'] ? '' : 'sitecarry-warn'; ?>">
-				<?php echo esc_html( $status['next'] ? wp_date( $brief, $status['next'] ) : __( 'Not scheduled', 'sitecarry' ) ); ?>
-			</strong></dd>
-		</div>
-		<div class="sitecarry-status-item <?php echo 'none' === $settings['destination'] ? 'is-warn' : 'is-good'; ?>">
-			<dt class="sitecarry-status-label"><?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?><?php esc_html_e( 'Stored', 'sitecarry' ); ?></dt>
-			<dd><strong><?php echo esc_html( $status['destination'] ); ?></strong></dd>
-		</div>
-		<div class="sitecarry-status-item <?php echo 'never' === $settings['notify'] ? 'is-warn' : 'is-good'; ?>">
-			<dt class="sitecarry-status-label"><?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?><?php esc_html_e( 'Alerts', 'sitecarry' ); ?></dt>
-			<dd><strong><?php echo esc_html( $status['notify'] ); ?></strong></dd>
-		</div>
-		<div class="sitecarry-status-item <?php echo $proven ? 'is-good' : ( $status['rehearsal'] ? 'is-bad' : 'is-warn' ); ?>">
-			<dt class="sitecarry-status-label"><?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?><?php esc_html_e( 'Last proven', 'sitecarry' ); ?></dt>
-			<dd><strong class="<?php echo $proven ? '' : 'sitecarry-warn'; ?>">
-				<?php
-				if ( ! $status['rehearsal'] ) {
-					// Not a failure, but not a claim either. A backup nobody has
-					// tested is exactly the thing this plugin argues against.
-					esc_html_e( 'Never rehearsed', 'sitecarry' );
-				} else {
-					echo esc_html(
-						sprintf(
-							$status['rehearsal']['passed']
-								/* translators: %s: human-readable time difference, e.g. "2 hours". */
-								? __( 'Restored %s ago', 'sitecarry' )
-								/* translators: %s: human-readable time difference, e.g. "2 hours". */
-								: __( 'Failed %s ago', 'sitecarry' ),
-							human_time_diff( $status['rehearsal']['when'] )
-						)
-					);
-				}
-				?>
-			</strong></dd>
-		</div>
-	</dl>
 
-	<section class="sitecarry-card sitecarry-run">
-		<div class="sitecarry-run-row">
-			<button type="button" class="button button-primary button-hero" id="sitecarry-start"<?php disabled( '' !== $database_problem ); ?>>
-				<?php esc_html_e( 'Create backup', 'sitecarry' ); ?>
-			</button>
-			<p class="sitecarry-run-note">
-				<?php
-				echo '' === $database_problem
-					? esc_html__( 'Every file plus the whole database, in one archive. It keeps going if you close this tab.', 'sitecarry' )
-					: esc_html( $database_problem );
-				?>
-			</p>
-		</div>
+		<?php if ( '' !== $database_problem ) : ?>
+			<div class="sitecarry-callout is-warn"><?php Icons::render( 'alert', 19, 2.2 ); ?><span><?php echo esc_html( $database_problem ); ?></span></div>
+		<?php endif; ?>
 
 		<?php
 		// The whole progress block only exists while a backup is running, so the
 		// stop button appears exactly when it could be wanted and never otherwise.
 		?>
-		<div class="sitecarry-progress" id="sitecarry-progress" hidden>
+		<section class="sitecarry-card sitecarry-run sitecarry-progress" id="sitecarry-progress" hidden>
 			<div class="sitecarry-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
 				aria-label="<?php esc_attr_e( 'Backup progress', 'sitecarry' ); ?>"><span id="sitecarry-fill"></span></div>
 			<p class="sitecarry-status-line" id="sitecarry-status" role="status" aria-live="polite"></p>
-			<p class="description sitecarry-mode" id="sitecarry-mode"></p>
+			<p class="sitecarry-mode" id="sitecarry-mode"></p>
 
 			<p class="sitecarry-stop-row">
-				<button type="button" class="button button-link-delete" id="sitecarry-stop">
+				<button type="button" class="sitecarry-btn sitecarry-btn-sm" id="sitecarry-stop">
 					<?php esc_html_e( 'Stop backup', 'sitecarry' ); ?>
 				</button>
-				<span class="description sitecarry-stop-hint" id="sitecarry-stop-hint" hidden>
+				<span class="sitecarry-stop-hint" id="sitecarry-stop-hint" hidden>
 					<?php esc_html_e( 'This one is not making progress.', 'sitecarry' ); ?>
 				</span>
 			</p>
-		</div>
+		</section>
 
-		<div class="notice notice-error inline sitecarry-error" id="sitecarry-error" hidden>
+		<div class="sitecarry-error" id="sitecarry-error" role="alert" hidden>
 			<p id="sitecarry-error-text"></p>
 		</div>
-	</section>
 
-	<section class="sitecarry-card">
-		<header class="sitecarry-card-head">
-			<h2>
-				<?php esc_html_e( 'Packages', 'sitecarry' ); ?>
-				<?php if ( $packages ) : ?>
-					<span class="sitecarry-count"><?php echo esc_html( number_format_i18n( count( $packages ) ) ); ?></span>
-				<?php endif; ?>
-			</h2>
-			<?php if ( $packages ) : ?>
-				<span class="sitecarry-card-meta"><?php esc_html_e( 'Newest first. Restore puts this site back; the installer is for moving it somewhere else.', 'sitecarry' ); ?></span>
-			<?php endif; ?>
-		</header>
+		<?php if ( $review_due ) : ?>
+			<section class="sitecarry-card sitecarry-review" id="sitecarry-review">
+				<span class="sitecarry-hero-icon"><?php Icons::render( 'star', 24, 2 ); ?></span>
+				<div class="sitecarry-review-text">
+					<strong><?php esc_html_e( 'Enjoying Sitecarry?', 'sitecarry' ); ?></strong>
+					<span><?php esc_html_e( 'A short review on WordPress.org helps other people find it. It takes a minute, and nothing here depends on it.', 'sitecarry' ); ?></span>
+				</div>
+				<div class="sitecarry-review-actions">
+					<a class="sitecarry-btn sitecarry-btn-primary sitecarry-btn-sm" href="<?php echo esc_url( Review::URL ); ?>" target="_blank" rel="noopener" data-review="done"><?php esc_html_e( 'Leave a review', 'sitecarry' ); ?></a>
+					<button type="button" class="sitecarry-btn sitecarry-btn-sm" data-review="later"><?php esc_html_e( 'Maybe later', 'sitecarry' ); ?></button>
+					<button type="button" class="sitecarry-link-button" data-review="done"><?php esc_html_e( 'I already did', 'sitecarry' ); ?></button>
+				</div>
+			</section>
+		<?php endif; ?>
+
+		<div class="sitecarry-browse" id="sitecarry-browse">
 
 		<?php if ( ! $packages ) : ?>
-			<div class="sitecarry-empty">
-				<strong><?php esc_html_e( 'No backups yet.', 'sitecarry' ); ?></strong>
-				<p>
-					<?php esc_html_e( 'Press Create backup above. It packages every file of this site plus a complete database export into one archive, and it can be left to run — closing this tab does not stop it.', 'sitecarry' ); ?>
-				</p>
-				<p>
-					<?php esc_html_e( 'Two things worth doing next: set a schedule in Settings so it keeps happening, and pick somewhere in Storage to send the packages. A backup that only exists on the server it protects is not really a backup.', 'sitecarry' ); ?>
-				</p>
+
+			<section class="sitecarry-card sitecarry-first">
+				<div class="sitecarry-first-art" aria-hidden="true"><span class="a"></span><span class="b"></span><span class="c"><?php Icons::render( 'archive', 46, 1.8 ); ?></span></div>
+				<div class="sitecarry-first-body">
+					<span class="sitecarry-pill is-warn"><?php esc_html_e( 'No backup yet', 'sitecarry' ); ?></span>
+					<h2><?php esc_html_e( 'Take the first backup. It packages the whole site into one file.', 'sitecarry' ); ?></h2>
+					<p>
+						<?php esc_html_e( 'Press Create backup above. It packages every file of this site plus a complete database export into one archive, and it can be left to run — closing this tab does not stop it.', 'sitecarry' ); ?>
+					</p>
+				</div>
+			</section>
+
+			<div class="sitecarry-steps">
+				<section class="sitecarry-card sitecarry-step">
+					<div class="sitecarry-step-head"><span class="sitecarry-step-n">1</span><?php esc_html_e( 'Create a backup', 'sitecarry' ); ?></div>
+					<p><?php esc_html_e( 'A full package of this site, with a restore passphrase that stays on your server.', 'sitecarry' ); ?></p>
+				</section>
+				<section class="sitecarry-card sitecarry-step">
+					<div class="sitecarry-step-head"><span class="sitecarry-step-n">2</span><?php esc_html_e( 'Send copies somewhere else', 'sitecarry' ); ?></div>
+					<p><?php esc_html_e( 'A backup that only exists on the server it protects is not really a backup. Google Drive connects in one click.', 'sitecarry' ); ?></p>
+					<div><a class="sitecarry-btn sitecarry-btn-sm" href="<?php echo esc_url( admin_url( 'admin.php?page=sitecarry-storage' ) ); ?>"><?php Icons::render( 'cloud', 15 ); ?><?php esc_html_e( 'Choose storage', 'sitecarry' ); ?></a></div>
+				</section>
+				<section class="sitecarry-card sitecarry-step">
+					<div class="sitecarry-step-head"><span class="sitecarry-step-n">3</span><?php esc_html_e( 'Set a schedule', 'sitecarry' ); ?></div>
+					<p><?php esc_html_e( 'Two things worth doing next: set a schedule in Settings so it keeps happening, and pick somewhere in Storage to send the packages. A backup that only exists on the server it protects is not really a backup.', 'sitecarry' ); ?></p>
+					<div><a class="sitecarry-btn sitecarry-btn-sm" href="<?php echo esc_url( admin_url( 'admin.php?page=sitecarry-settings' ) ); ?>"><?php Icons::render( 'clock', 15 ); ?><?php esc_html_e( 'Open settings', 'sitecarry' ); ?></a></div>
+				</section>
 			</div>
-		<?php endif; ?>
 
-		<?php if ( $packages ) : ?>
-			<details class="sitecarry-why sitecarry-restore-help">
-				<summary><?php esc_html_e( 'How to restore a backup', 'sitecarry' ); ?></summary>
-				<div>
-					<p>
-						<?php esc_html_e( 'A restore replaces every file of a site, including the ones WordPress is running from — so it happens outside WordPress, from a small installer that does the work on its own.', 'sitecarry' ); ?>
-					</p>
-					<ol>
-						<li><?php esc_html_e( 'Press Get installer on the package you want, and Download archive beside it.', 'sitecarry' ); ?></li>
-						<li><?php esc_html_e( 'Upload both files, over FTP or your host\'s file manager, into the folder of the site you are restoring — the folder that holds wp-admin.', 'sitecarry' ); ?></li>
-						<li><?php esc_html_e( 'Open installer.php in a browser, enter the restore passphrase shown beside the package, and follow the three steps.', 'sitecarry' ); ?></li>
-					</ol>
-					<p>
-						<?php esc_html_e( 'You can point the restore at a different address and a different database, which is what makes this a migration tool as well. The installer deletes itself and the uploaded archive when it finishes.', 'sitecarry' ); ?>
-					</p>
-					<p>
-						<?php esc_html_e( 'One file is deliberately not in the package: wp-config.php. It holds this site\'s database password and login keys, and those never leave the server. Restoring onto an existing WordPress keeps that site\'s own wp-config.php; restoring into an empty folder writes a fresh one from what you type into the installer.', 'sitecarry' ); ?>
-					</p>
-				</div>
-			</details>
-		<?php endif; ?>
+			<div class="sitecarry-note"><?php Icons::render( 'info', 18 ); ?><span><?php esc_html_e( 'Restore puts this site back from any package with one button. The downloadable installer is for moving a site to a different server.', 'sitecarry' ); ?></span></div>
 
-		<ul class="sitecarry-packages" id="sitecarry-table">
-		<?php foreach ( $packages as $package_id => $manifest ) : ?>
+		<?php else : ?>
+
 			<?php
-			$created      = isset( $manifest['created_at'] ) ? (string) $manifest['created_at'] : '';
-			$stamp        = $created ? strtotime( $created ) : false;
-			$secret       = isset( $secrets[ $package_id ] ) ? (string) $secrets[ $package_id ] : '';
-			$package_type = isset( $manifest['chain']['type'] ) ? (string) $manifest['chain']['type'] : '';
-			$size         = Plugin::format_bytes( isset( $manifest['archive']['bytes'] ) ? $manifest['archive']['bytes'] : 0 );
-			$files        = number_format_i18n( isset( $manifest['files']['count'] ) ? (int) $manifest['files']['count'] : 0 );
-			$rehearsal    = \Dotance\Sitecarry\Rehearsal::report( $package_id );
-			$url          = wp_nonce_url(
-				admin_url( 'admin-post.php?action=sitecarry_download&id=' . rawurlencode( $package_id ) ),
-				'sitecarry_download_' . $package_id
-			);
-			$installer    = wp_nonce_url(
-				admin_url( 'admin-post.php?action=sitecarry_installer&id=' . rawurlencode( $package_id ) ),
-				'sitecarry_installer_' . $package_id
-			);
-
 			/*
-			 * What the delete confirmation will say. Built here rather than in the
-			 * script because only this side knows whether the package was ever
-			 * proven, and whether a copy of it exists anywhere but this server.
+			 * The question this screen exists to answer, before anything else: is this
+			 * site protected right now? One sentence, then five facts.
 			 */
-			$describe = sprintf(
-				/* translators: 1: when the backup was taken, 2: its size. */
-				__( 'Taken %1$s · %2$s', 'sitecarry' ),
-				$stamp ? wp_date( $format, $stamp ) : $package_id,
-				$size
-			);
-
-			$warnings = array();
-
-			if ( $rehearsal && ! empty( $rehearsal['passed'] ) ) {
-				$warnings[] = __( 'This is a backup that has been proven to restore.', 'sitecarry' );
-			}
-
-			if ( empty( $manifest['remote']['key'] ) ) {
-				$warnings[] = __( 'It exists only on this server — deleting it leaves no copy anywhere else.', 'sitecarry' );
-			}
 			?>
-			<li class="sitecarry-package" data-id="<?php echo esc_attr( $package_id ); ?>">
-				<div class="sitecarry-package-when">
-					<?php echo esc_html( $stamp ? wp_date( $format, $stamp ) : $package_id ); ?>
+			<section class="sitecarry-card sitecarry-hero <?php echo Protection::OK === $protect ? 'is-ok' : 'is-warn'; ?>">
+				<div class="sitecarry-hero-state">
+					<span class="sitecarry-hero-icon"><?php Icons::render( Protection::OK === $protect ? 'shield' : 'alert', 28, 2 ); ?></span>
+					<div><strong><?php echo esc_html( $hero_title ); ?></strong><span><?php echo esc_html( $hero_text ); ?></span></div>
 				</div>
-
-				<div class="sitecarry-package-tags">
-					<?php if ( 'incremental' === $package_type ) : ?>
-						<span class="sitecarry-tag sitecarry-tag-part is-warn">
-							<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
-							<?php
-							printf(
-								/* translators: %d: number of archives needed to restore this package. */
-								esc_html__( 'Changes only · needs %d archives', 'sitecarry' ),
-								(int) ( isset( $manifest['chain']['position'] ) ? $manifest['chain']['position'] : 1 )
-							);
-							?>
-						</span>
-					<?php elseif ( '' !== $package_type ) : ?>
-						<span class="sitecarry-tag">
-							<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
-							<?php esc_html_e( 'Full backup', 'sitecarry' ); ?>
-						</span>
-					<?php endif; ?>
-
-					<?php if ( $rehearsal ) : ?>
-						<span class="sitecarry-tag <?php echo empty( $rehearsal['passed'] ) ? 'sitecarry-tag-bad is-bad' : 'sitecarry-tag-good is-good'; ?>">
-							<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
+				<dl class="sitecarry-status">
+					<div class="sitecarry-status-item <?php echo $status['last'] ? 'is-good' : 'is-warn'; ?>">
+						<dt class="sitecarry-status-label"><?php esc_html_e( 'Last backup', 'sitecarry' ); ?></dt>
+						<dd><strong class="<?php echo $status['last'] ? '' : 'sitecarry-warn'; ?>">
 							<?php
 							echo esc_html(
-								empty( $rehearsal['passed'] )
-									? __( 'Rehearsal failed', 'sitecarry' )
-									: __( 'Proven to restore', 'sitecarry' )
+								$status['last']
+									? sprintf(
+										/* translators: %s: human-readable time difference, e.g. "2 hours". */
+										__( '%s ago', 'sitecarry' ),
+										human_time_diff( $status['last'] )
+									)
+									: __( 'Never', 'sitecarry' )
 							);
 							?>
-						</span>
-					<?php else : ?>
-						<span class="sitecarry-tag is-warn">
-							<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
-							<?php esc_html_e( 'Not yet rehearsed', 'sitecarry' ); ?>
-						</span>
-					<?php endif; ?>
-
-					<?php if ( ! empty( $manifest['remote']['key'] ) ) : ?>
-						<span class="sitecarry-tag is-good">
-							<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
-							<?php esc_html_e( 'Copy off-site', 'sitecarry' ); ?>
-						</span>
-					<?php else : ?>
-						<span class="sitecarry-tag is-warn">
-							<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
-							<?php esc_html_e( 'This server only', 'sitecarry' ); ?>
-						</span>
-					<?php endif; ?>
-				</div>
-
-				<div class="sitecarry-package-facts">
-					<b><?php echo esc_html( $files ); ?></b> <?php esc_html_e( 'files', 'sitecarry' ); ?>
-					&middot; <b><?php echo esc_html( $size ); ?></b>
-					&middot; <?php echo esc_html( isset( $manifest['site']['home_url'] ) ? $manifest['site']['home_url'] : '' ); ?>
-				</div>
-
-				<?php if ( $secret ) : ?>
-					<?php
-					/*
-					 * A column of its own, next to the installer: the passphrase is
-					 * what the installer asks for first. It also fills the middle of a
-					 * row that was otherwise a long empty gap.
-					 */
-					?>
-					<div class="sitecarry-package-key">
-						<span class="sitecarry-secret-label"><?php esc_html_e( 'Restore passphrase', 'sitecarry' ); ?></span>
-						<code class="sitecarry-secret"><?php echo esc_html( $secret ); ?></code>
+						</strong><span class="sitecarry-status-sub"><?php echo esc_html( $status['last'] ? wp_date( $brief, $status['last'] ) : '' ); ?></span></dd>
 					</div>
-				<?php endif; ?>
-
-				<?php
-				/*
-				 * One primary action, the rest folded away. Six buttons of equal
-				 * weight made the row a wall, and the destructive one has no
-				 * business sitting beside the one used every day.
-				 *
-				 * A <details> rather than a scripted menu: Archive and Installer are
-				 * plain links, and hiding a working link behind JavaScript would
-				 * break downloading on any page where the script did not run. This
-				 * opens with no script at all.
-				 */
-				?>
-				<div class="sitecarry-package-actions">
-					<div class="sitecarry-actions">
-						<?php
-						// Restoring onto this site happens here; moving to another server
-						// still needs the installer, which is one step further in.
-						if ( 'incremental' !== $package_type ) :
+					<div class="sitecarry-status-item <?php echo $status['next'] ? 'is-good' : 'is-warn'; ?>">
+						<dt class="sitecarry-status-label"><?php esc_html_e( 'Next scheduled', 'sitecarry' ); ?></dt>
+						<dd><strong class="<?php echo $status['next'] ? '' : 'sitecarry-warn'; ?>">
+							<?php echo esc_html( $status['next'] ? wp_date( $brief, $status['next'] ) : __( 'Not scheduled', 'sitecarry' ) ); ?>
+						</strong><span class="sitecarry-status-sub"><?php echo esc_html( isset( $frequencies[ $settings['frequency'] ] ) ? $frequencies[ $settings['frequency'] ] : '' ); ?></span></dd>
+					</div>
+					<div class="sitecarry-status-item <?php echo 'none' === $settings['destination'] ? 'is-warn' : 'is-good'; ?>">
+						<dt class="sitecarry-status-label"><?php esc_html_e( 'Stored', 'sitecarry' ); ?></dt>
+						<dd><strong><?php echo esc_html( $status['destination'] ); ?></strong><span class="sitecarry-status-sub">
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: number of packages, 2: their total size. */
+									_n( '%1$s package · %2$s', '%1$s packages · %2$s', count( $packages ), 'sitecarry' ),
+									number_format_i18n( count( $packages ) ),
+									Plugin::format_bytes( $bytes_total )
+								)
+							);
 							?>
-						<button type="button" class="button button-primary sitecarry-restore" data-id="<?php echo esc_attr( $package_id ); ?>"
-							data-when="<?php echo esc_attr( $stamp ? wp_date( $format, $stamp ) : $package_id ); ?>">
-							<?php esc_html_e( 'Restore this site', 'sitecarry' ); ?>
-						</button>
-						<?php endif; ?>
+						</span></dd>
+					</div>
+					<div class="sitecarry-status-item <?php echo $proven ? 'is-good' : ( $status['rehearsal'] ? 'is-bad' : 'is-warn' ); ?>">
+						<dt class="sitecarry-status-label"><?php esc_html_e( 'Last proven', 'sitecarry' ); ?></dt>
+						<dd><strong class="<?php echo $proven ? '' : 'sitecarry-warn'; ?>">
+							<?php
+							if ( ! $status['rehearsal'] ) {
+								// Not a failure, but not a claim either. A backup nobody has
+								// tested is exactly the thing this plugin argues against.
+								esc_html_e( 'Never rehearsed', 'sitecarry' );
+							} else {
+								echo esc_html(
+									sprintf(
+										$status['rehearsal']['passed']
+											/* translators: %s: human-readable time difference, e.g. "2 hours". */
+											? __( 'Restored %s ago', 'sitecarry' )
+											/* translators: %s: human-readable time difference, e.g. "2 hours". */
+											: __( 'Failed %s ago', 'sitecarry' ),
+										human_time_diff( $status['rehearsal']['when'] )
+									)
+								);
+							}
+							?>
+						</strong><span class="sitecarry-status-sub">
+							<?php
+							echo esc_html(
+								$rehearsal_when
+									/* translators: %s: the day a package was taken. */
+									? sprintf( __( 'Package of %s', 'sitecarry' ), $rehearsal_when )
+									: ''
+							);
+							?>
+						</span></dd>
+					</div>
+					<div class="sitecarry-status-item <?php echo 'never' === $settings['notify'] ? 'is-warn' : 'is-good'; ?>">
+						<dt class="sitecarry-status-label"><?php esc_html_e( 'Alerts', 'sitecarry' ); ?></dt>
+						<dd><strong><?php echo esc_html( $status['notify'] ); ?></strong><span class="sitecarry-status-sub"><?php echo esc_html( 'never' === $settings['notify'] ? '' : $email_to ); ?></span></dd>
+					</div>
+				</dl>
+			</section>
 
-						<a class="button<?php echo 'incremental' === $package_type ? ' button-primary' : ''; ?>" href="<?php echo esc_url( $installer ); ?>">
-							<?php esc_html_e( 'Get installer', 'sitecarry' ); ?>
-						</a>
+			<div class="sitecarry-layout">
+			<section class="sitecarry-card sitecarry-packages-card">
+				<header class="sitecarry-card-head">
+					<h2>
+						<?php esc_html_e( 'Packages', 'sitecarry' ); ?>
+						<span class="sitecarry-count"><?php echo esc_html( number_format_i18n( count( $packages ) ) ); ?></span>
+					</h2>
+					<span class="sitecarry-card-meta"><?php esc_html_e( 'Newest first. Restore puts this site back; the installer is for moving it somewhere else.', 'sitecarry' ); ?></span>
+				</header>
 
-						<details class="sitecarry-more">
-							<summary class="button" aria-label="<?php esc_attr_e( 'More actions for this backup', 'sitecarry' ); ?>">
-								<?php esc_html_e( 'More', 'sitecarry' ); ?>
-							</summary>
-							<div class="sitecarry-more-menu">
-								<a href="<?php echo esc_url( $url ); ?>"><?php esc_html_e( 'Download archive', 'sitecarry' ); ?></a>
-								<button type="button" class="sitecarry-verify" data-id="<?php echo esc_attr( $package_id ); ?>">
-									<?php esc_html_e( 'Verify', 'sitecarry' ); ?>
-								</button>
+				<details class="sitecarry-why sitecarry-restore-help">
+					<summary><?php esc_html_e( 'How to restore a backup', 'sitecarry' ); ?></summary>
+					<div>
+						<p>
+							<?php esc_html_e( 'To put this site back, press Restore this site on the package you want and confirm. Sitecarry offers to back the site up as it is now, rebuilds the package\'s database in tables of its own, swaps them in, and puts the files back. Nothing is replaced until the new database is complete.', 'sitecarry' ); ?>
+						</p>
+						<p>
+							<?php esc_html_e( 'To move the site to a different server, where there is no WordPress yet to press a button in, use the installer:', 'sitecarry' ); ?>
+						</p>
+						<ol>
+							<li><?php esc_html_e( 'Press Get installer on the package you want, and Download archive beside it.', 'sitecarry' ); ?></li>
+							<li><?php esc_html_e( 'Upload both files, over FTP or your host\'s file manager, into the folder of the site you are restoring — the folder that holds wp-admin.', 'sitecarry' ); ?></li>
+							<li><?php esc_html_e( 'Open installer.php in a browser, enter the restore passphrase shown beside the package, and follow the three steps.', 'sitecarry' ); ?></li>
+						</ol>
+						<p>
+							<?php esc_html_e( 'You can point the installer at a different address and a different database, which is what makes this a migration tool as well. The installer deletes itself and the uploaded archive when it finishes.', 'sitecarry' ); ?>
+						</p>
+						<p>
+							<?php esc_html_e( 'One file is deliberately not in the package: wp-config.php. It holds this site\'s database password and login keys, and those never leave the server. Restoring onto an existing WordPress keeps that site\'s own wp-config.php; restoring into an empty folder writes a fresh one from what you type into the installer.', 'sitecarry' ); ?>
+						</p>
+					</div>
+				</details>
+
+				<ul class="sitecarry-packages" id="sitecarry-table">
+				<?php foreach ( $packages as $package_id => $manifest ) : ?>
+					<?php
+					$created      = isset( $manifest['created_at'] ) ? (string) $manifest['created_at'] : '';
+					$stamp        = $created ? strtotime( $created ) : false;
+					$secret       = isset( $secrets[ $package_id ] ) ? (string) $secrets[ $package_id ] : '';
+					$package_type = isset( $manifest['chain']['type'] ) ? (string) $manifest['chain']['type'] : '';
+					$size         = Plugin::format_bytes( isset( $manifest['archive']['bytes'] ) ? $manifest['archive']['bytes'] : 0 );
+					$files        = number_format_i18n( isset( $manifest['files']['count'] ) ? (int) $manifest['files']['count'] : 0 );
+					$rehearsal    = \Dotance\Sitecarry\Rehearsal::report( $package_id );
+					$local        = Paths::job_file( $package_id, 'archive.zip' );
+					$on_server    = ! is_wp_error( $local ) && is_readable( $local );
+					$url          = wp_nonce_url(
+						admin_url( 'admin-post.php?action=sitecarry_download&id=' . rawurlencode( $package_id ) ),
+						'sitecarry_download_' . $package_id
+					);
+					$installer    = wp_nonce_url(
+						admin_url( 'admin-post.php?action=sitecarry_installer&id=' . rawurlencode( $package_id ) ),
+						'sitecarry_installer_' . $package_id
+					);
+
+					/*
+					 * What the delete confirmation will say. Built here rather than in the
+					 * script because only this side knows whether the package was ever
+					 * proven, and whether a copy of it exists anywhere but this server.
+					 */
+					$describe = sprintf(
+						/* translators: 1: when the backup was taken, 2: its size. */
+						__( 'Taken %1$s · %2$s', 'sitecarry' ),
+						$stamp ? wp_date( $format, $stamp ) : $package_id,
+						$size
+					);
+
+					$warnings = array();
+
+					if ( $rehearsal && ! empty( $rehearsal['passed'] ) ) {
+						$warnings[] = __( 'This is a backup that has been proven to restore.', 'sitecarry' );
+					}
+
+					if ( empty( $manifest['remote']['key'] ) ) {
+						$warnings[] = __( 'It exists only on this server — deleting it leaves no copy anywhere else.', 'sitecarry' );
+					}
+					?>
+					<li class="sitecarry-package" data-id="<?php echo esc_attr( $package_id ); ?>">
+						<span class="sitecarry-package-icon"><?php Icons::render( 'archive', 21 ); ?></span>
+
+						<div class="sitecarry-package-body">
+							<div class="sitecarry-package-when">
+								<?php echo esc_html( $stamp ? wp_date( $format, $stamp ) : $package_id ); ?>
+								<?php if ( 'incremental' === $package_type ) : ?>
+									<span class="sitecarry-tag sitecarry-tag-part is-warn">
+										<?php
+										printf(
+											/* translators: %d: number of archives needed to restore this package. */
+											esc_html__( 'Changes only · needs %d archives', 'sitecarry' ),
+											(int) ( isset( $manifest['chain']['position'] ) ? $manifest['chain']['position'] : 1 )
+										);
+										?>
+									</span>
+								<?php elseif ( '' !== $package_type ) : ?>
+									<span class="sitecarry-tag"><?php esc_html_e( 'Full backup', 'sitecarry' ); ?></span>
+								<?php endif; ?>
+							</div>
+
+							<div class="sitecarry-package-facts">
+								<b><?php echo esc_html( $files ); ?></b> <?php esc_html_e( 'files', 'sitecarry' ); ?>
+								&middot; <b><?php echo esc_html( $size ); ?></b>
+								&middot; <?php echo esc_html( isset( $manifest['site']['home_url'] ) ? $manifest['site']['home_url'] : '' ); ?>
+							</div>
+
+							<div class="sitecarry-package-tags">
+								<?php if ( $rehearsal ) : ?>
+									<span class="sitecarry-tag <?php echo empty( $rehearsal['passed'] ) ? 'sitecarry-tag-bad is-bad' : 'sitecarry-tag-good is-good'; ?>">
+										<?php Icons::render( empty( $rehearsal['passed'] ) ? 'alert' : 'check', 12, 2.6 ); ?>
+										<?php
+										echo esc_html(
+											empty( $rehearsal['passed'] )
+												? __( 'Rehearsal failed', 'sitecarry' )
+												: __( 'Proven to restore', 'sitecarry' )
+										);
+										?>
+									</span>
+								<?php else : ?>
+									<span class="sitecarry-tag"><?php esc_html_e( 'Not yet rehearsed', 'sitecarry' ); ?></span>
+								<?php endif; ?>
+
+								<?php if ( ! empty( $manifest['remote']['key'] ) ) : ?>
+									<?php if ( $on_server ) : ?>
+										<span class="sitecarry-tag is-good"><?php Icons::render( 'cloud', 12, 2.4 ); ?><?php esc_html_e( 'Copy off-site', 'sitecarry' ); ?></span>
+									<?php else : ?>
+										<span class="sitecarry-tag is-warn" title="<?php esc_attr_e( 'The archive is no longer on this server. Restore downloads it from storage first.', 'sitecarry' ); ?>"><?php Icons::render( 'cloud', 12, 2.4 ); ?><?php esc_html_e( 'Off-site only', 'sitecarry' ); ?></span>
+									<?php endif; ?>
+								<?php else : ?>
+									<span class="sitecarry-tag is-warn"><?php Icons::render( 'server', 12, 2.4 ); ?><?php esc_html_e( 'This server only', 'sitecarry' ); ?></span>
+								<?php endif; ?>
+
+								<?php if ( $secret ) : ?>
+									<?php
+									/*
+									 * The passphrase is what the installer asks for first, so it
+									 * sits with the package it belongs to.
+									 */
+									?>
+									<span class="sitecarry-package-key" title="<?php esc_attr_e( 'Restore passphrase', 'sitecarry' ); ?>">
+										<?php Icons::render( 'key', 13 ); ?>
+										<code class="sitecarry-secret"><?php echo esc_html( $secret ); ?></code>
+									</span>
+								<?php endif; ?>
+							</div>
+						</div>
+
+						<?php
+						/*
+						 * One primary action, the rest folded away. Six buttons of equal
+						 * weight made the row a wall, and the destructive one has no
+						 * business sitting beside the one used every day.
+						 *
+						 * A <details> rather than a scripted menu: Archive and Installer are
+						 * plain links, and hiding a working link behind JavaScript would
+						 * break downloading on any page where the script did not run. This
+						 * opens with no script at all.
+						 */
+						?>
+						<div class="sitecarry-package-actions">
+							<div class="sitecarry-actions">
 								<?php
-								// Rehearsal replays the whole database, so it only makes
-								// sense on a package that stands on its own. An
-								// incremental one would need its entire chain, which is
-								// deliberately out of scope.
+								// Restoring onto this site happens here; moving to another server
+								// still needs the installer, which is one step further in.
 								if ( 'incremental' !== $package_type ) :
 									?>
-								<button type="button" class="sitecarry-rehearse" data-id="<?php echo esc_attr( $package_id ); ?>"
-									title="<?php esc_attr_e( 'Imports this package into scratch tables to prove it restores, then throws them away.', 'sitecarry' ); ?>">
-									<?php esc_html_e( 'Rehearse', 'sitecarry' ); ?>
+								<button type="button" class="sitecarry-btn sitecarry-btn-primary sitecarry-btn-sm sitecarry-restore" data-id="<?php echo esc_attr( $package_id ); ?>"
+									data-when="<?php echo esc_attr( $stamp ? wp_date( $format, $stamp ) : $package_id ); ?>">
+									<?php Icons::render( 'rotate', 15, 2.2 ); ?>
+									<?php esc_html_e( 'Restore this site', 'sitecarry' ); ?>
 								</button>
 								<?php endif; ?>
-								<button type="button" class="sitecarry-danger sitecarry-delete"
-									data-id="<?php echo esc_attr( $package_id ); ?>"
-									data-describe="<?php echo esc_attr( $describe ); ?>"
-									data-warning="<?php echo esc_attr( implode( ' ', $warnings ) ); ?>">
-									<?php esc_html_e( 'Delete backup', 'sitecarry' ); ?>
-								</button>
+
+								<a class="sitecarry-btn sitecarry-btn-sm<?php echo 'incremental' === $package_type ? ' sitecarry-btn-primary' : ''; ?>" href="<?php echo esc_url( $installer ); ?>">
+									<?php esc_html_e( 'Get installer', 'sitecarry' ); ?>
+								</a>
+
+								<details class="sitecarry-more">
+									<summary class="sitecarry-btn sitecarry-btn-sm sitecarry-btn-icon" aria-label="<?php esc_attr_e( 'More actions for this backup', 'sitecarry' ); ?>">
+										<?php Icons::render( 'more', 18 ); ?>
+									</summary>
+									<div class="sitecarry-more-menu">
+										<?php if ( $on_server ) : ?>
+											<a href="<?php echo esc_url( $url ); ?>"><?php esc_html_e( 'Download archive', 'sitecarry' ); ?></a>
+										<?php endif; ?>
+										<button type="button" class="sitecarry-verify" data-id="<?php echo esc_attr( $package_id ); ?>">
+											<?php esc_html_e( 'Verify', 'sitecarry' ); ?>
+										</button>
+										<?php
+										// Rehearsal replays the whole database, so it only makes
+										// sense on a package that stands on its own. An
+										// incremental one would need its entire chain, which is
+										// deliberately out of scope.
+										if ( 'incremental' !== $package_type ) :
+											?>
+										<button type="button" class="sitecarry-rehearse" data-id="<?php echo esc_attr( $package_id ); ?>"
+											title="<?php esc_attr_e( 'Imports this package into scratch tables to prove it restores, then throws them away.', 'sitecarry' ); ?>">
+											<?php esc_html_e( 'Rehearse', 'sitecarry' ); ?>
+										</button>
+										<?php endif; ?>
+										<button type="button" class="sitecarry-danger sitecarry-delete"
+											data-id="<?php echo esc_attr( $package_id ); ?>"
+											data-describe="<?php echo esc_attr( $describe ); ?>"
+											data-warning="<?php echo esc_attr( implode( ' ', $warnings ) ); ?>">
+											<?php esc_html_e( 'Delete backup', 'sitecarry' ); ?>
+										</button>
+									</div>
+								</details>
 							</div>
-						</details>
-					</div>
-				</div>
+						</div>
 
-				<p class="sitecarry-verify-result" role="status" aria-live="polite" hidden></p>
-			</li>
-		<?php endforeach; ?>
-		</ul>
-
-		<?php
-		// A restore replaces the site under the reader's feet, so it gets a panel of
-		// its own rather than the small line a verify writes into.
-		?>
-		<div class="sitecarry-restore-panel" id="sitecarry-restore-panel" hidden>
-			<p class="sitecarry-restore-step" id="sitecarry-restore-step" role="status" aria-live="polite"></p>
-			<ul class="sitecarry-restore-log" id="sitecarry-restore-log"></ul>
-		</div>
-	</section>
-
-	<?php
-	/*
-	 * Everything above describes what exists right now. A package pruned by
-	 * retention takes its whole story with it — the run that built it, the
-	 * rehearsal that proved it — so on a site that keeps five backups, nothing
-	 * older than five days has ever been visible. This is the only record that
-	 * outlives what it describes.
-	 */
-	$history = \Dotance\Sitecarry\History::all( 20 );
-	$recent  = \Dotance\Sitecarry\History::summary( 30 );
-	?>
-
-	<?php if ( $history ) : ?>
-		<?php
-		/**
-		 * The "(2 failed)" half. Kept apart from the noun so each caller can hand
-		 * _n() a pair of literal strings — a variable there is invisible to the
-		 * tools that collect strings for translation.
-		 *
-		 * @param int $failed How many went wrong.
-		 * @return string
-		 */
-		$failures = static function ( $failed ) {
-			return 0 === $failed
-				? __( '(all passed)', 'sitecarry' )
-				/* translators: %s: number that failed. */
-				: sprintf( __( '(%s failed)', 'sitecarry' ), number_format_i18n( $failed ) );
-		};
-
-		$backups = sprintf(
-			/* translators: %s: number of backups. */
-			_n( '%s backup', '%s backups', $recent['backups'], 'sitecarry' ),
-			number_format_i18n( $recent['backups'] )
-		);
-
-		$rehearsals = sprintf(
-			/* translators: %s: number of rehearsals. */
-			_n( '%s rehearsal', '%s rehearsals', $recent['rehearsals'], 'sitecarry' ),
-			number_format_i18n( $recent['rehearsals'] )
-		);
-
-		if ( $recent['backups'] > 0 ) {
-			$backups .= ' ' . $failures( $recent['failures'] );
-		}
-
-		if ( $recent['rehearsals'] > 0 ) {
-			$rehearsals .= ' ' . $failures( $recent['rehearsal_failures'] );
-		}
-		?>
-		<section class="sitecarry-card sitecarry-history">
-			<header class="sitecarry-card-head">
-				<h2><?php esc_html_e( 'Recent activity', 'sitecarry' ); ?></h2>
-				<span class="sitecarry-card-meta">
-					<?php
-					echo esc_html(
-						sprintf(
-							/* translators: 1: backups phrase, 2: rehearsals phrase. */
-							__( 'Last 30 days: %1$s · %2$s', 'sitecarry' ),
-							$backups,
-							$rehearsals
-						)
-					);
-					?>
-				</span>
-				<button type="button" class="button-link sitecarry-forget" id="sitecarry-forget">
-					<?php esc_html_e( 'Clear history', 'sitecarry' ); ?>
-				</button>
-			</header>
-
-			<ol class="sitecarry-timeline sitecarry-log">
-				<?php
-				foreach ( $history as $entry ) :
-					$kinds = array(
-						'backup'    => $entry['ok'] ? __( 'Backup', 'sitecarry' ) : __( 'Backup failed', 'sitecarry' ),
-						'rehearsal' => $entry['ok'] ? __( 'Rehearsed', 'sitecarry' ) : __( 'Rehearsal failed', 'sitecarry' ),
-						'deleted'   => __( 'Deleted', 'sitecarry' ),
-					);
-
-					$kind  = isset( $kinds[ $entry['kind'] ] ) ? $kinds[ $entry['kind'] ] : $entry['kind'];
-					$state = empty( $entry['ok'] ) ? 'is-bad' : ( 'deleted' === $entry['kind'] ? '' : 'is-good' );
-					?>
-					<li class="<?php echo esc_attr( $state ); ?>">
-						<?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static markup declared above. ?>
-						<span class="sitecarry-log-when">
-							<?php echo esc_html( wp_date( $format, (int) $entry['at'] ) ); ?>
-						</span>
-						<span class="sitecarry-log-line">
-							<span class="sitecarry-log-kind"><?php echo esc_html( $kind ); ?></span>
-							<span class="sitecarry-log-detail"><?php echo esc_html( (string) $entry['detail'] ); ?></span>
-						</span>
+						<p class="sitecarry-verify-result" role="status" aria-live="polite" hidden></p>
 					</li>
 				<?php endforeach; ?>
-			</ol>
+				</ul>
+			</section>
 
-			<p class="sitecarry-fine">
-				<?php esc_html_e( 'Kept whether or not the package still exists, so a backup pruned last month can still account for itself.', 'sitecarry' ); ?>
-			</p>
-		</section>
-	<?php endif; ?>
+			<?php
+			/*
+			 * Everything to the left describes what exists right now. A package pruned by
+			 * retention takes its whole story with it — the run that built it, the
+			 * rehearsal that proved it — so on a site that keeps five backups, nothing
+			 * older than five days has ever been visible. This is the only record that
+			 * outlives what it describes.
+			 */
+			$history = \Dotance\Sitecarry\History::all( 20 );
+			$recent  = \Dotance\Sitecarry\History::summary( 30 );
+			?>
 
-	<section class="sitecarry-card sitecarry-help">
-		<details>
-			<summary><?php esc_html_e( 'Restoring onto this site', 'sitecarry' ); ?></summary>
-			<p>
-				<?php esc_html_e( 'The same three steps as any other server: download the installer and the archive, upload both into this site\'s folder over FTP, and open installer.php in a browser. WordPress cannot overwrite the files it is running from, so the restore has to run outside it. Have the package passphrase and this site\'s database password ready.', 'sitecarry' ); ?>
-			</p>
-			<p>
-				<?php esc_html_e( 'This site\'s own wp-config.php stays where it is — the installer updates it rather than replacing it, because a package never carries one.', 'sitecarry' ); ?>
-			</p>
-		</details>
+			<?php if ( $history ) : ?>
+				<?php
+				/**
+				 * The "(2 failed)" half. Kept apart from the noun so each caller can hand
+				 * _n() a pair of literal strings — a variable there is invisible to the
+				 * tools that collect strings for translation.
+				 *
+				 * @param int $failed How many went wrong.
+				 * @return string
+				 */
+				$failures = static function ( $failed ) {
+					return 0 === $failed
+						? __( '(all passed)', 'sitecarry' )
+						/* translators: %s: number that failed. */
+						: sprintf( __( '(%s failed)', 'sitecarry' ), number_format_i18n( $failed ) );
+				};
 
-		<details>
-			<summary><?php esc_html_e( 'Restoring on another server', 'sitecarry' ); ?></summary>
-			<ol>
-				<li><?php esc_html_e( 'Download the Installer, and the Archive of every package the row says it needs.', 'sitecarry' ); ?></li>
-				<li><?php esc_html_e( 'Upload them into the target folder on the other server — the folder WordPress should live in.', 'sitecarry' ); ?></li>
-				<li><?php esc_html_e( 'Create an empty database there, and have its name, user and password ready.', 'sitecarry' ); ?></li>
-				<li><?php esc_html_e( 'Open installer.php in a browser and enter the restore passphrase from the list above.', 'sitecarry' ); ?></li>
-			</ol>
-			<p>
-				<strong><?php esc_html_e( 'Keep the passphrase.', 'sitecarry' ); ?></strong>
-				<?php esc_html_e( 'It is stored only on this site and is not inside the archive. Without it the installer will refuse to run — which is what stops anyone else who finds the file from overwriting the target site.', 'sitecarry' ); ?>
-			</p>
-			<p>
-				<?php esc_html_e( 'The installer deletes itself and the archives when it finishes. If a restore is abandoned partway, remove them by hand — an archive contains a full copy of the database.', 'sitecarry' ); ?>
-			</p>
-		</details>
+				$backups = sprintf(
+					/* translators: %s: number of backups. */
+					_n( '%s backup', '%s backups', $recent['backups'], 'sitecarry' ),
+					number_format_i18n( $recent['backups'] )
+				);
 
-		<details>
-			<summary><?php esc_html_e( 'What is inside an archive', 'sitecarry' ); ?></summary>
-			<p>
-				<?php esc_html_e( 'You never have to open one — the installer reads it as it is — but if you do, this is the shape of it:', 'sitecarry' ); ?>
-			</p>
-			<pre class="sitecarry-code">archive.zip
+				$rehearsals = sprintf(
+					/* translators: %s: number of rehearsals. */
+					_n( '%s rehearsal', '%s rehearsals', $recent['rehearsals'], 'sitecarry' ),
+					number_format_i18n( $recent['rehearsals'] )
+				);
+
+				if ( $recent['backups'] > 0 ) {
+					$backups .= ' ' . $failures( $recent['failures'] );
+				}
+
+				if ( $recent['rehearsals'] > 0 ) {
+					$rehearsals .= ' ' . $failures( $recent['rehearsal_failures'] );
+				}
+				?>
+				<div class="sitecarry-side">
+				<section class="sitecarry-card sitecarry-history">
+					<header class="sitecarry-card-head">
+						<h2><?php esc_html_e( 'Recent activity', 'sitecarry' ); ?></h2>
+						<button type="button" class="sitecarry-link-button sitecarry-forget sitecarry-push" id="sitecarry-forget">
+							<?php esc_html_e( 'Clear history', 'sitecarry' ); ?>
+						</button>
+					</header>
+					<p class="sitecarry-card-sub">
+						<?php
+						echo esc_html(
+							sprintf(
+								/* translators: 1: backups phrase, 2: rehearsals phrase. */
+								__( 'Last 30 days: %1$s · %2$s', 'sitecarry' ),
+								$backups,
+								$rehearsals
+							)
+						);
+						?>
+					</p>
+
+					<ol class="sitecarry-timeline sitecarry-log">
+						<?php
+						foreach ( array_slice( $history, 0, 8 ) as $entry ) :
+							$kinds = array(
+								'backup'    => $entry['ok'] ? __( 'Backup', 'sitecarry' ) : __( 'Backup failed', 'sitecarry' ),
+								'rehearsal' => $entry['ok'] ? __( 'Rehearsed', 'sitecarry' ) : __( 'Rehearsal failed', 'sitecarry' ),
+								'deleted'   => __( 'Deleted', 'sitecarry' ),
+								'restore'   => $entry['ok'] ? __( 'Site restored', 'sitecarry' ) : __( 'Restore failed', 'sitecarry' ),
+							);
+
+							$kind  = isset( $kinds[ $entry['kind'] ] ) ? $kinds[ $entry['kind'] ] : $entry['kind'];
+							$state = empty( $entry['ok'] ) ? 'is-bad' : ( 'deleted' === $entry['kind'] ? '' : 'is-good' );
+							?>
+							<li class="<?php echo esc_attr( $state ); ?>">
+								<span class="sitecarry-log-line">
+									<span class="sitecarry-log-kind"><?php echo esc_html( $kind ); ?></span>
+									<span class="sitecarry-log-detail"><?php echo esc_html( (string) $entry['detail'] ); ?></span>
+								</span>
+								<span class="sitecarry-log-when">
+									<?php echo esc_html( wp_date( $format, (int) $entry['at'] ) ); ?>
+								</span>
+							</li>
+						<?php endforeach; ?>
+					</ol>
+
+					<p class="sitecarry-fine">
+						<?php esc_html_e( 'Kept whether or not the package still exists, so a backup pruned last month can still account for itself.', 'sitecarry' ); ?>
+					</p>
+				</section>
+				</div>
+			<?php endif; ?>
+			</div>
+
+			<section class="sitecarry-card sitecarry-help">
+				<details class="sitecarry-why">
+					<summary><?php esc_html_e( 'Restoring on another server', 'sitecarry' ); ?></summary>
+					<ol>
+						<li><?php esc_html_e( 'Download the Installer, and the Archive of every package the row says it needs.', 'sitecarry' ); ?></li>
+						<li><?php esc_html_e( 'Upload them into the target folder on the other server — the folder WordPress should live in.', 'sitecarry' ); ?></li>
+						<li><?php esc_html_e( 'Create an empty database there, and have its name, user and password ready.', 'sitecarry' ); ?></li>
+						<li><?php esc_html_e( 'Open installer.php in a browser and enter the restore passphrase from the list above.', 'sitecarry' ); ?></li>
+					</ol>
+					<p>
+						<strong><?php esc_html_e( 'Keep the passphrase.', 'sitecarry' ); ?></strong>
+						<?php esc_html_e( 'It is stored only on this site and is not inside the archive. Without it the installer will refuse to run — which is what stops anyone else who finds the file from overwriting the target site.', 'sitecarry' ); ?>
+					</p>
+					<p>
+						<?php esc_html_e( 'The installer deletes itself and the archives when it finishes. If a restore is abandoned partway, remove them by hand — an archive contains a full copy of the database.', 'sitecarry' ); ?>
+					</p>
+				</details>
+
+				<details class="sitecarry-why">
+					<summary><?php esc_html_e( 'What is inside an archive', 'sitecarry' ); ?></summary>
+					<p>
+						<?php esc_html_e( 'You never have to open one — the installer reads it as it is — but if you do, this is the shape of it:', 'sitecarry' ); ?>
+					</p>
+					<pre class="sitecarry-code">archive.zip
 ├── www/           <?php esc_html_e( 'every file of the site, exactly as it sits on the server', 'sitecarry' ); ?>
 
 ├── database.sql   <?php esc_html_e( 'the whole database, as one export', 'sitecarry' ); ?>
 
 └── manifest.json  <?php esc_html_e( 'what was backed up, and the checksum Verify reads', 'sitecarry' ); ?>
 </pre>
-			<p>
-				<strong><?php esc_html_e( 'The database sits beside the www folder, not inside it.', 'sitecarry' ); ?></strong>
-				<?php esc_html_e( 'Looking for it among the site files is the usual reason people conclude it is missing.', 'sitecarry' ); ?>
-			</p>
-		</details>
-	</section>
+					<p>
+						<strong><?php esc_html_e( 'The database sits beside the www folder, not inside it.', 'sitecarry' ); ?></strong>
+						<?php esc_html_e( 'Looking for it among the site files is the usual reason people conclude it is missing.', 'sitecarry' ); ?>
+					</p>
+				</details>
+			</section>
+
+		<?php endif; ?>
+		</div>
+
+		<?php
+		/*
+		 * A restore replaces the site under the reader's feet, so it takes over the
+		 * screen rather than writing a line into a row. Nothing here is drawn until a
+		 * restore starts.
+		 */
+		?>
+		<div class="sitecarry-restore-panel" id="sitecarry-restore-panel" hidden>
+			<section class="sitecarry-restore-main">
+				<div class="sitecarry-restore-head">
+					<span class="sitecarry-dialog-icon"><?php Icons::render( 'rotate', 22, 2.2 ); ?></span>
+					<div>
+						<h2 id="sitecarry-restore-heading"><?php echo esc_html( sprintf( /* translators: %s: site name. */ __( 'Restoring %s', 'sitecarry' ), get_bloginfo( 'name' ) ) ); ?></h2>
+						<p id="sitecarry-restore-from"></p>
+					</div>
+					<span class="sitecarry-state is-warn" id="sitecarry-restore-badge"><?php esc_html_e( 'Leave this tab open', 'sitecarry' ); ?></span>
+				</div>
+
+				<ol class="sitecarry-stepper" id="sitecarry-stepper">
+					<li data-step="download"><i>1</i><span><?php esc_html_e( 'Download', 'sitecarry' ); ?></span></li>
+					<li data-step="safety"><i>2</i><span><?php esc_html_e( 'Safety backup', 'sitecarry' ); ?></span></li>
+					<li data-step="database"><i>3</i><span><?php esc_html_e( 'Import database', 'sitecarry' ); ?></span></li>
+					<li data-step="swap"><i>4</i><span><?php esc_html_e( 'Swap tables', 'sitecarry' ); ?></span></li>
+					<li data-step="files"><i>5</i><span><?php esc_html_e( 'Put files back', 'sitecarry' ); ?></span></li>
+					<li data-step="finish"><i>6</i><span><?php esc_html_e( 'Finish', 'sitecarry' ); ?></span></li>
+				</ol>
+
+				<div class="sitecarry-restore-now">
+					<div class="sitecarry-restore-step">
+						<span id="sitecarry-restore-step" role="status" aria-live="polite"></span>
+						<span class="sitecarry-restore-bytes" id="sitecarry-restore-bytes"></span>
+					</div>
+					<div class="sitecarry-bar is-indeterminate" id="sitecarry-restore-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="<?php esc_attr_e( 'Restore progress', 'sitecarry' ); ?>"><span id="sitecarry-restore-fill"></span></div>
+				</div>
+
+				<div class="sitecarry-callout is-bad" id="sitecarry-restore-fail" role="alert" hidden>
+					<?php Icons::render( 'alert', 19, 2.2 ); ?><span id="sitecarry-restore-fail-text"></span>
+				</div>
+				<div><button type="button" class="sitecarry-btn" id="sitecarry-restore-reload" hidden><?php esc_html_e( 'Back to Backups', 'sitecarry' ); ?></button></div>
+
+				<ul class="sitecarry-restore-log" id="sitecarry-restore-log"></ul>
+			</section>
+
+			<aside class="sitecarry-restore-side">
+				<section class="sitecarry-card">
+					<div class="sitecarry-before-swap">
+						<h2><?php esc_html_e( 'Your site is untouched', 'sitecarry' ); ?></h2>
+						<p><?php esc_html_e( 'Nothing has been replaced yet. The package is downloaded and proven first; if anything fails before the swap, the site carries on exactly as it was.', 'sitecarry' ); ?></p>
+					</div>
+					<div class="sitecarry-after-swap" hidden>
+						<h2><?php esc_html_e( 'The database is now the package\'s', 'sitecarry' ); ?></h2>
+						<p><?php esc_html_e( 'The tables were swapped in. The ones they replaced are kept for two days. The files are being put back, so the site is part old, part new until this finishes.', 'sitecarry' ); ?></p>
+					</div>
+				</section>
+				<section class="sitecarry-card">
+					<h2><?php esc_html_e( 'While it runs', 'sitecarry' ); ?></h2>
+					<ul>
+						<li><b><?php esc_html_e( 'Visitors', 'sitecarry' ); ?></b> <?php esc_html_e( 'see a short "being restored" page once the swap starts.', 'sitecarry' ); ?></li>
+						<li><b><?php esc_html_e( 'wp-admin', 'sitecarry' ); ?></b> <?php esc_html_e( 'stays open for you.', 'sitecarry' ); ?></li>
+						<li><b><?php esc_html_e( 'Closed the tab?', 'sitecarry' ); ?></b> <?php esc_html_e( 'Reopen Backups and it picks up where it stopped.', 'sitecarry' ); ?></li>
+					</ul>
+				</section>
+			</aside>
+		</div>
+	</div>
+
+	<dialog class="sitecarry-dialog" id="sitecarry-restore-dialog" aria-labelledby="sitecarry-dialog-title">
+		<div class="sitecarry-dialog-head">
+			<span class="sitecarry-dialog-icon"><?php Icons::render( 'rotate', 20, 2.2 ); ?></span>
+			<h2 id="sitecarry-dialog-title"></h2>
+		</div>
+		<div class="sitecarry-dialog-body">
+			<p><?php esc_html_e( 'Every file and the whole database are replaced by what that package holds.', 'sitecarry' ); ?></p>
+			<div class="sitecarry-callout is-warn"><?php Icons::render( 'alert', 19, 2.2 ); ?><span id="sitecarry-dialog-loss"></span></div>
+			<div class="sitecarry-callout" id="sitecarry-dialog-fetch" hidden><?php Icons::render( 'cloud', 19, 2 ); ?><span></span></div>
+			<label class="sitecarry-check-card">
+				<input type="checkbox" id="sitecarry-restore-safety" checked>
+				<span><strong><?php esc_html_e( 'Take a backup of the site as it is now first', 'sitecarry' ); ?></strong>
+				<span><?php esc_html_e( 'Recommended. It is the way back if the restore is not what you wanted.', 'sitecarry' ); ?></span></span>
+			</label>
+			<div class="sitecarry-checks-title"><?php esc_html_e( 'Checked before anything changes', 'sitecarry' ); ?></div>
+			<ul class="sitecarry-checks">
+				<li><span><b><?php esc_html_e( 'Package verified.', 'sitecarry' ); ?></b> <?php esc_html_e( 'Its size and checksum match.', 'sitecarry' ); ?></span></li>
+				<li><span><b><?php esc_html_e( 'Enough disk space', 'sitecarry' ); ?></b> <?php esc_html_e( 'for the files that come out.', 'sitecarry' ); ?></span></li>
+				<li><span><b><?php esc_html_e( 'The database can rename tables,', 'sitecarry' ); ?></b> <?php esc_html_e( 'so the swap is one atomic step.', 'sitecarry' ); ?></span></li>
+				<li><span><b><?php esc_html_e( 'Left exactly as they are:', 'sitecarry' ); ?></b> <?php esc_html_e( 'wp-config.php, your backups and Sitecarry itself.', 'sitecarry' ); ?></span></li>
+			</ul>
+		</div>
+		<div class="sitecarry-dialog-foot">
+			<span><?php esc_html_e( 'The tables it replaces are kept for two days.', 'sitecarry' ); ?></span>
+			<div>
+				<button type="button" class="sitecarry-btn" id="sitecarry-restore-cancel"><?php esc_html_e( 'Cancel', 'sitecarry' ); ?></button>
+				<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="sitecarry-restore-go"><?php Icons::render( 'rotate', 16, 2.2 ); ?><?php esc_html_e( 'Restore this site', 'sitecarry' ); ?></button>
+			</div>
+		</div>
+	</dialog>
 </div>
