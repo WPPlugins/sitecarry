@@ -50,6 +50,7 @@ final class Plugin {
 
 		// Answers a migration link before WordPress draws anything; a request without one costs a single isset().
 		Pull::init();
+		Import::init();
 
 		if ( is_admin() ) {
 			new Admin\Admin();

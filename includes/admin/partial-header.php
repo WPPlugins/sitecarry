@@ -19,6 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 $tabs = array(
 	'sitecarry'               => __( 'Backups', 'sitecarry' ),
+	'sitecarry-restore'       => __( 'Restore', 'sitecarry' ),
 	'sitecarry-storage'       => __( 'Storage', 'sitecarry' ),
 	'sitecarry-settings'      => __( 'Settings', 'sitecarry' ),
 	'sitecarry-notifications' => __( 'Notifications', 'sitecarry' ),

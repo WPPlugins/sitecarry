@@ -52,6 +52,7 @@ final class Admin {
 	 */
 	const SCREENS = array(
 		'sitecarry'               => array( 'Backups', 'render_backups', '' ),
+		'sitecarry-restore'       => array( 'Restore', 'render_restore', '' ),
 		'sitecarry-settings'      => array( 'Settings', 'render_settings', 'general' ),
 		'sitecarry-storage'       => array( 'Storage', 'render_storage', 'storage' ),
 		'sitecarry-notifications' => array( 'Notifications', 'render_notifications', 'notify' ),
@@ -322,6 +323,7 @@ final class Admin {
 	public function register_menu() {
 		$labels = array(
 			'sitecarry'               => __( 'Backups', 'sitecarry' ),
+			'sitecarry-restore'       => __( 'Restore', 'sitecarry' ),
 			'sitecarry-settings'      => __( 'Settings', 'sitecarry' ),
 			'sitecarry-storage'       => __( 'Storage', 'sitecarry' ),
 			'sitecarry-notifications' => __( 'Notifications', 'sitecarry' ),
@@ -382,6 +384,10 @@ final class Admin {
 			true
 		);
 
+		if ( 'sitecarry-restore' === $page ) {
+			$this->enqueue_restore();
+		}
+
 		wp_localize_script(
 			'sitecarry-admin',
 			'sitecarryData',
@@ -393,7 +399,7 @@ final class Admin {
 				'running' => $this->running_job_id(),
 				// A restore the last tab started and did not finish. Reopening this screen
 				// carries it on rather than leaving the site held shut.
-				'restoring' => (string) ( Restore::running()['id'] ?? '' ),
+				'restoring' => $this->resumable_restore(),
 				'i18n'    => array(
 					'starting'  => __( 'Starting…', 'sitecarry' ),
 					'failed'    => __( 'Backup failed', 'sitecarry' ),
@@ -435,6 +441,124 @@ The backups themselves are not touched — only the record of what has happened.
 				),
 			)
 		);
+	}
+
+	/**
+	 * The script and the words the Restore tab needs.
+	 *
+	 * @return void
+	 */
+	private function enqueue_restore() {
+		$js = SITECARRY_PLUGIN_DIR . 'assets/js/restore.js';
+
+		wp_enqueue_script(
+			'sitecarry-restore',
+			SITECARRY_PLUGIN_URL . 'assets/js/restore.js',
+			array( 'sitecarry-admin' ),
+			file_exists( $js ) ? (string) filemtime( $js ) : SITECARRY_VERSION,
+			true
+		);
+
+		// A piece must fit inside what the host lets one request carry.
+		$limit = (int) wp_max_upload_size();
+		$piece = max( 262144, min( 8388608, (int) floor( $limit * 0.8 ) ) );
+
+		wp_localize_script(
+			'sitecarry-restore',
+			'sitecarryRestore',
+			array(
+				'piece'    => $piece,
+				'folder'   => 'wp-content/uploads/sitecarry/',
+				'running'  => (string) ( Restore::running()['id'] ?? '' ),
+				'loginUrl' => wp_login_url(),
+				'homeUrl'  => home_url( '/' ),
+				'i18n'     => array(
+					'chooseFile'    => __( 'Choose a file', 'sitecarry' ),
+					'uploading'     => __( 'Uploading', 'sitecarry' ),
+					'downloading'   => __( 'Downloading from the other site', 'sitecarry' ),
+					'checking'      => __( 'Checking the package…', 'sitecarry' ),
+					'of'            => __( 'of', 'sitecarry' ),
+					'piece'         => __( 'piece', 'sitecarry' ),
+					'paused'        => __( 'Paused', 'sitecarry' ),
+					'pause'         => __( 'Pause', 'sitecarry' ),
+					'resume'        => __( 'Resume', 'sitecarry' ),
+					'cancelled'     => __( 'Cancelled.', 'sitecarry' ),
+					'resumeNote'    => __( 'Keep this page open. If the connection drops, choose the same file again and it carries on from where it stopped.', 'sitecarry' ),
+					/* translators: %s: the other site's address. */
+					'linkWorks'     => __( 'The link works. Package from %s', 'sitecarry' ),
+					/* translators: 1: number of files, 2: size of the package, 3: when it was made. */
+					'linkFacts'     => __( '%1$s files · %2$s · made %3$s', 'sitecarry' ),
+					'noneFound'     => __( 'No package found on this server yet.', 'sitecarry' ),
+					'useThis'       => __( 'Use this package', 'sitecarry' ),
+					'fromHere'      => __( 'This site', 'sitecarry' ),
+					'keyWrong'      => __( 'That key is not the one for this package.', 'sitecarry' ),
+					'keyOk'         => __( 'Key is right', 'sitecarry' ),
+					'keyOnFile'     => __( 'The key is stored on this server', 'sitecarry' ),
+					'keyUnchecked'  => __( 'Enter the key to go on', 'sitecarry' ),
+					'roomOk'        => __( 'Room on the disk', 'sitecarry' ),
+					/* translators: 1: free disk space, 2: space the restore needs. */
+					'roomDetail'    => __( '%1$s free, about %2$s needed', 'sitecarry' ),
+					'renameOk'      => __( 'The database can rename tables', 'sitecarry' ),
+					'renameDetail'  => __( 'so the swap happens in one step', 'sitecarry' ),
+					'writeOk'       => __( 'WordPress can write to this site\'s files', 'sitecarry' ),
+					/* translators: 1: WordPress version of the package, 2: PHP version of the package, 3: WordPress version here, 4: PHP version here. */
+					'versions'      => __( 'Made with WordPress %1$s and PHP %2$s; this site runs WordPress %3$s and PHP %4$s', 'sitecarry' ),
+					/* translators: 1: address the package was made on, 2: this site's address. */
+					'elsewhere'     => __( 'The package is from %1$s; this site is %2$s', 'sitecarry' ),
+					'elsewhereNote' => __( 'Addresses inside the content are changed to this site\'s automatically, and the users become the old site\'s.', 'sitecarry' ),
+					'sameSite'      => __( 'This package was made on this site, so the users stay as they are.', 'sitecarry' ),
+					'cannot'        => __( 'This package cannot be restored here', 'sitecarry' ),
+					/* translators: %s: when the package was made. */
+					'reviewTitle'   => __( 'Restore this site from the package of %s?', 'sitecarry' ),
+					/* translators: %s: this site's address. */
+					'reviewLoss'    => __( 'Every file and the whole database on %s are replaced by what that package holds. Posts, orders and form entries here now will be gone.', 'sitecarry' ),
+					'running'       => __( 'Restoring — leave this page open.', 'sitecarry' ),
+					'stepSafety'    => __( 'Safety backup of this site', 'sitecarry' ),
+					'stepDatabase'  => __( 'Importing the database into spare tables', 'sitecarry' ),
+					'stepReplace'   => __( 'Changing the old site\'s addresses to this one\'s', 'sitecarry' ),
+					'stepFiles'     => __( 'Extracting site files', 'sitecarry' ),
+					'stepSwap'      => __( 'Swapping the database in', 'sitecarry' ),
+					'stepFinish'    => __( 'Finishing', 'sitecarry' ),
+					'keptTwoDays'   => __( 'kept for two days', 'sitecarry' ),
+					/* translators: 1: files done, 2: files in all. */
+					'filesOf'       => __( '%1$s of %2$s files', 'sitecarry' ),
+					/* translators: 1: tables done, 2: tables in all. */
+					'tablesOf'      => __( '%1$s of %2$s tables', 'sitecarry' ),
+					/* translators: 1: this step, 2: how many steps. */
+					'stepOf'        => __( 'step %1$s of %2$s', 'sitecarry' ),
+					'stopped'       => __( 'The restore stopped', 'sitecarry' ),
+					'stoppedSwapped' => __( 'It stopped after the database was swapped in, so the site is part old and part new. Start the restore again from the same package.', 'sitecarry' ),
+					'stoppedClean'  => __( 'It stopped before anything on the site was replaced, so the site is exactly as it was.', 'sitecarry' ),
+					'lostContact'   => __( 'Lost contact with the server. Reload this page; if the restore is still running it carries on, and the site comes back by itself after a while otherwise.', 'sitecarry' ),
+					'doneSame'      => __( 'Reloading…', 'sitecarry' ),
+					'filesWord'     => __( 'files', 'sitecarry' ),
+					'notZip'        => __( 'That is not a .zip file. A package ends in _archive.zip.', 'sitecarry' ),
+					/* translators: %s: when the package was made. */
+					'packageOf'     => __( 'Package of %s', 'sitecarry' ),
+					'statFiles'     => __( 'files put back', 'sitecarry' ),
+					'statRows'      => __( 'database rows with addresses changed', 'sitecarry' ),
+					'statSafety'    => __( 'safety backup kept', 'sitecarry' ),
+					'twoDays'       => __( '2 days', 'sitecarry' ),
+					/* translators: 1: this site's address, 2: when the package was made. */
+					'nowHolds'      => __( '%1$s now holds the package of %2$s.', 'sitecarry' ),
+					'network'       => __( 'Lost contact with the server.', 'sitecarry' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * The restore this screen may carry on: one this site's own account started.
+	 *
+	 * An import is carried on by a secret its own tab holds, so it is left to that tab.
+	 *
+	 * @return string Job id, or an empty string.
+	 */
+	private function resumable_restore() {
+		$id    = (string) ( Restore::running()['id'] ?? '' );
+		$state = '' === $id ? null : Restore::state( $id );
+
+		return '' !== $id && empty( $state['import'] ) ? $id : '';
 	}
 
 	/**
@@ -1112,6 +1236,25 @@ The backups themselves are not touched — only the record of what has happened.
 		$review_due             = Review::due( Review::state(), time(), count( $packages ), ! empty( $status['rehearsal']['passed'] ) );
 
 		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-backups.php';
+	}
+
+	/**
+	 * Restore: bring a package in by upload, by migration link, or from this server.
+	 */
+	public function render_restore() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+
+		$settings = Settings::all();
+		$site     = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+
+		Review::touch();
+
+		$screen         = 'sitecarry-restore';
+		list( , $pill ) = $this->protection( Chain::manifests(), $settings );
+
+		require SITECARRY_PLUGIN_DIR . 'includes/admin/view-restore.php';
 	}
 
 	/**

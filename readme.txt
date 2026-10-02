@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.37.0
+Stable tag: 1.38.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -385,6 +385,17 @@ it along; the email is the one copy that is not on it. It is never sent to Slack
 Discord. The installer itself is never attached: it is made on the Backups screen and
 is never written to disk.
 
+= Can I restore a package I was given without the installer? =
+
+Yes, if the new site already has WordPress and Sitecarry. Open **Sitecarry, Restore** and choose
+how the package reaches the site: upload the zip, paste a migration link and its key, or pick a
+package already in `wp-content/uploads/sitecarry/`. Enter the key, check what the screen says
+about the package and this site, and press **Restore this site**.
+
+A package made on another address has its addresses changed to this site's. Because its users
+come with it, you are signed out when the database is swapped in; log in again with the old
+site's administrator. The installer is only needed when there is no WordPress to run Sitecarry on.
+
 = How does a migration link work, and is it safe? =
 
 On the old site, open the More menu of a full backup and choose **Create migration link**. You
@@ -459,8 +470,24 @@ Screenshots, what is inside, the release history and answers to setup questions 
 6. The notification email: your newest backups with where each is stored, its checksum and the restore passphrase, so the details are in your inbox even if the site will not open.
 7. Moving a site without downloading anything: a migration link and its key, to send by different routes. The link works once, expires, and can be revoked.
 8. The installer on the new server: paste the migration link and the backup comes straight from the old site, with nothing downloaded to your computer first.
+9. The Restore tab: bring a package in by uploading the zip, pasting a migration link, or picking one already on the server. No installer needed.
+10. The key and what Sitecarry found: where the package came from, its size, whether the key is right, and the checks made against this site before anything changes.
+11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.38.0 =
+* **A Restore tab.** If you hold a package (the archive and its key) you no longer need
+  the installer, as long as the new site already has WordPress and Sitecarry. Open
+  Sitecarry, Restore, and bring the package in by uploading the zip, by pasting a
+  migration link, or from the folder on the server. The upload goes up in small pieces and
+  carries on if the connection drops, so it works on hosts with a small upload limit.
+* A package from another address is restored with every address inside the database
+  changed to this site's, serialized data included. You are signed out afterwards, because
+  the users are now the old site's: log in as the old site's administrator.
+* The key is checked against the package itself before anything is touched, and a wrong
+  key is throttled.
+* The installer is still there for a server with no WordPress yet.
 
 = 1.37.0 =
 * **Migration links.** Create one from a full backup's More menu and paste it into the
@@ -535,6 +562,11 @@ Screenshots, what is inside, the release history and answers to setup questions 
   of a storage provider.
 
 == Upgrade Notice ==
+
+= 1.38.0 =
+Adds a Restore tab: restore a package from inside WordPress by uploading it or pasting a
+migration link, with no installer. A package from another address has its addresses
+changed for you.
 
 = 1.37.0 =
 Adds migration links: move a site to another server without downloading and uploading

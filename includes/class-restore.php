@@ -203,10 +203,12 @@ final class Restore {
 	/**
 	 * Everything that must be true before a single byte is touched.
 	 *
-	 * @param string $id Job id.
+	 * @param string $id     Job id.
+	 * @param bool   $import Whether this is a package from another site, which is allowed
+	 *                       to differ in address: the restore then rewrites every address.
 	 * @return string[] Reasons this cannot run. Empty means it can.
 	 */
-	public static function preflight( $id ) {
+	public static function preflight( $id, $import = false ) {
 		global $wpdb;
 
 		$problems = array();
@@ -226,12 +228,12 @@ final class Restore {
 
 		$origin = untrailingslashit( (string) ( $manifest['site']['site_url'] ?? '' ) );
 
-		// A package from somewhere else is a migration: every URL inside the database
-		// has to be rewritten, and the installer is what does that properly.
-		if ( '' !== $origin && $origin !== untrailingslashit( site_url() ) ) {
+		// A package from somewhere else is a migration: every address inside the
+		// database has to be rewritten. The Restore tab does that, and says so first.
+		if ( ! $import && '' !== $origin && $origin !== untrailingslashit( site_url() ) ) {
 			$problems[] = sprintf(
 				/* translators: %s: the address the package was taken from. */
-				__( 'This package was taken on %s. Restoring it here would be a migration, which the downloadable installer does — it rewrites every address inside the database.', 'sitecarry' ),
+				__( 'This package was taken on %s. Bring it in from the Restore tab instead: that changes every address inside the database to this site\'s.', 'sitecarry' ),
 				$origin
 			);
 		}
@@ -307,7 +309,10 @@ final class Restore {
 	 * Begins a restore, after the preflight agrees.
 	 *
 	 * @param string $id      Job id.
-	 * @param array  $options safety: whether to take a package first.
+	 * @param array  $options safety: whether to take a package first. import: the package is
+	 *                        from another site, so addresses are rewritten and nobody is kept
+	 *                        signed in. ticket_hash: sha256 of the secret that carries an
+	 *                        import on once the swap has signed everyone out.
 	 * @return array|\WP_Error Opening state.
 	 */
 	public static function start( $id, array $options = array() ) {
@@ -328,7 +333,8 @@ final class Restore {
 			);
 		}
 
-		$problems = self::preflight( $id );
+		$import   = ! empty( $options['import'] ) && ! empty( $options['ticket_hash'] );
+		$problems = self::preflight( $id, $import );
 
 		if ( $problems ) {
 			return new \WP_Error( 'sitecarry_preflight', implode( ' ', $problems ) );
@@ -361,9 +367,18 @@ final class Restore {
 			'skipped'    => 0,
 			'swapped'    => false,
 			// The person pressing the button. A restore replaces the users table with the
-			// package's, and with it every login made since the package was taken.
-			'user'       => get_current_user_id(),
-			'log'        => array(),
+			// package's, and with it every login made since the package was taken. An
+			// import from another site has no such person: its users are not this
+			// site's, so nobody is kept signed in and a secret carries the rest.
+			'user'        => $import ? 0 : get_current_user_id(),
+			'import'      => $import,
+			'ticket'      => $import ? (string) $options['ticket_hash'] : '',
+			'home'        => untrailingslashit( home_url() ),
+			'siteurl'     => untrailingslashit( site_url() ),
+			'origin_home' => untrailingslashit( (string) ( $manifest['site']['home_url'] ?? '' ) ),
+			'origin_site' => untrailingslashit( (string) ( $manifest['site']['site_url'] ?? '' ) ),
+			'origin_path' => (string) ( $manifest['site']['abspath'] ?? '' ),
+			'log'         => array(),
 		);
 
 		self::save( $id, $state );
@@ -410,6 +425,9 @@ final class Restore {
 					break;
 				case 'database':
 					$state = self::step_database( $state, $budget );
+					break;
+				case 'replace':
+					$state = self::step_replace( $state, $budget );
 					break;
 				case 'swap':
 					$state = self::step_swap( $state );
@@ -702,7 +720,10 @@ final class Restore {
 			throw new \RuntimeException( __( 'The package\'s database export is missing its options table, so it was not swapped in.', 'sitecarry' ) );
 		}
 
-		$state['step']  = 'swap';
+		// A package from another site still points at that site everywhere. The
+		// addresses are rewritten here, in the scratch tables, so a failure leaves
+		// the live site untouched.
+		$state['step']  = ! empty( $state['import'] ) && self::replace_map( $state ) ? 'replace' : 'swap';
 		$state['log'][] = sprintf(
 			/* translators: %s: number of SQL statements. */
 			__( '%s statements imported into tables of their own.', 'sitecarry' ),
@@ -710,6 +731,180 @@ final class Restore {
 		);
 
 		return $state;
+	}
+
+	/**
+	 * What to search for and what to put there when a package comes from another site.
+	 *
+	 * @param array $state Restore state.
+	 * @return array<string,string> Search => replace; empty when nothing changes.
+	 */
+	private static function replace_map( array $state ) {
+		require_once SITECARRY_PLUGIN_DIR . 'includes/shared/sitecarry-replacer.php';
+
+		$map = \Sitecarry_Replacer::map( (string) $state['origin_home'], (string) $state['home'], (string) $state['origin_path'], Paths::site_root() );
+
+		// The site address and the home address can differ; whichever the package
+		// used, content may point at it.
+		if ( '' !== (string) $state['origin_site'] && $state['origin_site'] !== $state['origin_home'] ) {
+			$map += \Sitecarry_Replacer::map( (string) $state['origin_site'], (string) $state['siteurl'], '', '' );
+		}
+
+		return $map;
+	}
+
+	/**
+	 * Rewrites the old site's addresses and paths in the scratch tables.
+	 *
+	 * Serialized values are rewritten with their lengths corrected, which a plain
+	 * search-and-replace would destroy. Only the tables this restore imported are
+	 * touched, a slice at a time, so a database of any size gets through.
+	 *
+	 * @param array  $state  Restore state.
+	 * @param Budget $budget Time slice.
+	 * @return array
+	 */
+	private static function step_replace( array $state, Budget $budget ) {
+		global $wpdb;
+
+		$map = self::replace_map( $state );
+
+		if ( ! $map ) {
+			$state['step'] = 'swap';
+
+			return $state;
+		}
+
+		if ( ! isset( $state['rep_tables'] ) ) {
+			$state['rep_tables']  = self::tables( self::STAGE_PREFIX );
+			$state['rep_index']   = 0;
+			$state['rep_offset']  = 0;
+			$state['rep_rows']    = 0;
+			$state['rep_skipped'] = array();
+		}
+
+		$tables = (array) $state['rep_tables'];
+
+		while ( ! $budget->expired() ) {
+			$position = (int) $state['rep_index'];
+
+			if ( $position >= count( $tables ) ) {
+				$state['step']  = 'swap';
+				$state['log'][] = sprintf(
+					/* translators: %s: number of database rows. */
+					__( 'Addresses changed in %s database rows.', 'sitecarry' ),
+					number_format_i18n( (int) $state['rep_rows'] )
+				);
+
+				if ( $state['rep_skipped'] ) {
+					$state['log'][] = sprintf(
+						/* translators: %s: list of table names. */
+						__( 'Left as they were, for having no primary key: %s.', 'sitecarry' ),
+						implode( ', ', $state['rep_skipped'] )
+					);
+				}
+
+				break;
+			}
+
+			$table   = (string) $tables[ $position ];
+			$columns = self::replaceable_columns( $table );
+
+			if ( ! $columns['keys'] || ! $columns['text'] ) {
+				// Without a primary key there is no safe way to address one row.
+				if ( ! $columns['keys'] ) {
+					$state['rep_skipped'][] = $table;
+				}
+
+				$state['rep_index']  = $position + 1;
+				$state['rep_offset'] = 0;
+				continue;
+			}
+
+			$order  = implode( ', ', array_map( array( __CLASS__, 'quote_identifier' ), $columns['keys'] ) );
+			$offset = (int) $state['rep_offset'];
+			$rows   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- a scratch table of this restore's own; the order list is quoted column names read from the table itself.
+				$wpdb->prepare( 'SELECT * FROM %i ORDER BY ' . $order . ' LIMIT %d, 200', $table, $offset ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+				ARRAY_A
+			);
+
+			foreach ( $rows as $row ) {
+				$changes = array();
+
+				foreach ( $columns['text'] as $column ) {
+					if ( ! isset( $row[ $column ] ) ) {
+						continue;
+					}
+
+					$replaced = \Sitecarry_Replacer::replace( $row[ $column ], $map );
+
+					if ( $replaced !== $row[ $column ] ) {
+						$changes[ $column ] = $replaced;
+					}
+				}
+
+				if ( ! $changes ) {
+					continue;
+				}
+
+				$where = array();
+
+				foreach ( $columns['keys'] as $key ) {
+					$where[ $key ] = $row[ $key ];
+				}
+
+				if ( false !== $wpdb->update( $table, $changes, $where ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- one row of a scratch table.
+					++$state['rep_rows'];
+				}
+			}
+
+			$state['rep_offset'] = $offset + count( $rows );
+
+			if ( count( $rows ) < 200 ) {
+				$state['rep_index']  = $position + 1;
+				$state['rep_offset'] = 0;
+			}
+		}
+
+		return $state;
+	}
+
+	/**
+	 * @param string $name Column name read from a table.
+	 * @return string Quoted for use in a statement.
+	 */
+	private static function quote_identifier( $name ) {
+		return '`' . str_replace( '`', '``', (string) $name ) . '`';
+	}
+
+	/**
+	 * Which columns of a table can be rewritten, and how one row is addressed.
+	 *
+	 * @param string $table Table name.
+	 * @return array{keys:string[],text:string[]}
+	 */
+	private static function replaceable_columns( $table ) {
+		global $wpdb;
+
+		$keys = array();
+		$text = array();
+
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( 'SHOW COLUMNS FROM %i', $table ), ARRAY_A ) as $column ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a scratch table.
+			if ( 'PRI' === $column['Key'] ) {
+				$keys[] = $column['Field'];
+			}
+
+			// Only text. A real binary column may hold bytes that merely look like an
+			// address, and rewriting those corrupts it.
+			if ( preg_match( '/^(var)?char|text$|^(tiny|medium|long)text/', strtolower( (string) $column['Type'] ) ) ) {
+				$text[] = $column['Field'];
+			}
+		}
+
+		return array(
+			'keys' => $keys,
+			'text' => $text,
+		);
 	}
 
 	/**
@@ -756,6 +951,14 @@ final class Restore {
 			}
 
 			$sessions = get_user_meta( $user, 'session_tokens', true );
+		}
+
+		// An import is about to put the other site's list of plugins and theme in place
+		// while their files are still on their way. What this site runs now is kept, so
+		// it can run on that in the meantime.
+		if ( ! empty( $state['import'] ) ) {
+			$state['pre_template']   = (string) get_option( 'template', '' );
+			$state['pre_stylesheet'] = (string) get_option( 'stylesheet', '' );
 		}
 
 		$live  = $wpdb->prefix;
@@ -819,7 +1022,54 @@ final class Restore {
 
 		self::keep_session( $user, $sessions );
 
+		if ( ! empty( $state['import'] ) ) {
+			self::safe_mode( $state );
+		}
+
 		return $state;
+	}
+
+	/**
+	 * Runs the site on Sitecarry alone and on the theme it had, until the files are here.
+	 *
+	 * The restored database names plugins and a theme whose files are only now being
+	 * extracted. WordPress loads whatever those lists name on every request, including
+	 * the ones that carry this restore on, so a half-extracted plugin was a fatal error
+	 * in the middle of it. The package's own lists are kept in the state and put in
+	 * place when everything is on disk. Sitecarry stays on the list: the rest of an
+	 * import is carried on by its own endpoint.
+	 *
+	 * @param array $state Restore state, written back by reference.
+	 * @return void
+	 */
+	private static function safe_mode( array &$state ) {
+		$state['pkg_plugins']    = (array) get_option( 'active_plugins', array() );
+		$state['pkg_template']   = (string) get_option( 'template', '' );
+		$state['pkg_stylesheet'] = (string) get_option( 'stylesheet', '' );
+
+		update_option( 'active_plugins', array( plugin_basename( SITECARRY_PLUGIN_FILE ) ) );
+
+		if ( '' !== $state['pre_template'] ) {
+			update_option( 'template', $state['pre_template'] );
+			update_option( 'stylesheet', '' !== $state['pre_stylesheet'] ? $state['pre_stylesheet'] : $state['pre_template'] );
+		}
+	}
+
+	/**
+	 * Puts the package's own plugins and theme in place, now that their files are here.
+	 *
+	 * @param array $state Restore state.
+	 * @return void
+	 */
+	private static function leave_safe_mode( array $state ) {
+		$active = array_values( array_unique( array_merge( (array) ( $state['pkg_plugins'] ?? array() ), array( plugin_basename( SITECARRY_PLUGIN_FILE ) ) ) ) );
+
+		update_option( 'active_plugins', $active );
+
+		if ( ! empty( $state['pkg_template'] ) ) {
+			update_option( 'template', (string) $state['pkg_template'] );
+			update_option( 'stylesheet', '' !== (string) $state['pkg_stylesheet'] ? (string) $state['pkg_stylesheet'] : (string) $state['pkg_template'] );
+		}
 	}
 
 	/**
@@ -908,6 +1158,8 @@ final class Restore {
 		$total = $zip->numFiles;
 		$index = (int) $state['entry'];
 
+		$state['entries'] = $total;
+
 		while ( $index < $total && ! $budget->expired() ) {
 			$name = $zip->getNameIndex( $index );
 			++$index;
@@ -932,12 +1184,15 @@ final class Restore {
 
 			$target = $root . $relative;
 
+			// wp_mkdir_p() makes every missing level. The filesystem's own mkdir() makes
+			// one, which is enough on the site a package came from and fails on a fresh
+			// one, where wp-content/uploads/elementor does not exist yet.
 			if ( '/' === substr( $name, -1 ) ) {
-				$filesystem->mkdir( untrailingslashit( $target ), FS_CHMOD_DIR );
+				wp_mkdir_p( untrailingslashit( $target ) );
 				continue;
 			}
 
-			$filesystem->mkdir( dirname( $target ), FS_CHMOD_DIR );
+			wp_mkdir_p( dirname( $target ) );
 
 			$contents = $zip->getFromIndex( $index - 1 );
 
@@ -985,10 +1240,17 @@ final class Restore {
 	 * @return array
 	 */
 	private static function step_finish( array $state ) {
-		// The address cannot have changed: preflight refuses a package from anywhere
-		// else, so there is nothing in the database to rewrite.
-		update_option( 'siteurl', untrailingslashit( site_url() ) );
-		update_option( 'home', untrailingslashit( home_url() ) );
+		// For a restore of this site the address cannot have changed. For an import it
+		// was rewritten in the scratch tables, and is set again here from what it was
+		// before anything started, so it can never be left as the old site's.
+		$import = ! empty( $state['import'] );
+
+		update_option( 'siteurl', $import ? (string) $state['siteurl'] : untrailingslashit( site_url() ) );
+		update_option( 'home', $import ? (string) $state['home'] : untrailingslashit( home_url() ) );
+
+		if ( $import ) {
+			self::leave_safe_mode( $state );
+		}
 
 		flush_rewrite_rules( false );
 		wp_cache_flush();
@@ -1170,10 +1432,33 @@ final class Restore {
 	}
 
 	/**
+	 * Whether a request may carry a running import on.
+	 *
+	 * An import replaces the users table with the other site's, so once the swap has
+	 * happened nobody is signed in and no capability can be checked. What authorises
+	 * the rest is the secret the person's browser was given when it started, of which
+	 * only a hash is kept here, and which stops working the moment the restore ends.
+	 *
+	 * @param string $id     Job id.
+	 * @param string $ticket What the browser sent.
+	 * @return bool
+	 */
+	public static function ticket_ok( $id, $ticket ) {
+		$state   = self::state( $id );
+		$running = self::running();
+
+		if ( ! $state || empty( $state['import'] ) || empty( $state['ticket'] ) || ( $running['id'] ?? '' ) !== $id ) {
+			return false;
+		}
+
+		return is_string( $ticket ) && '' !== $ticket && hash_equals( (string) $state['ticket'], hash( 'sha256', $ticket ) );
+	}
+
+	/**
 	 * @return \WP_Filesystem_Base|false The filesystem, if WordPress has one that
 	 *                                   works without asking for credentials.
 	 */
-	private static function filesystem() {
+	public static function filesystem() {
 		global $wp_filesystem;
 
 		if ( $wp_filesystem instanceof \WP_Filesystem_Base ) {
@@ -1198,6 +1483,7 @@ final class Restore {
 			'download' => __( 'Downloading the package from storage…', 'sitecarry' ),
 			'safety'   => __( 'Backing up the site as it is now…', 'sitecarry' ),
 			'database' => __( 'Importing the database…', 'sitecarry' ),
+			'replace'  => __( 'Changing the old site\'s addresses…', 'sitecarry' ),
 			'swap'     => __( 'Swapping the database in…', 'sitecarry' ),
 			'files'    => __( 'Putting the files back…', 'sitecarry' ),
 			'finish'   => __( 'Finishing up…', 'sitecarry' ),
@@ -1226,6 +1512,13 @@ final class Restore {
 			'safety'  => (string) $state['safety'],
 			'fetched' => (int) ( $state['fetched'] ?? 0 ),
 			'total'   => (int) ( $state['fetch']['bytes'] ?? 0 ),
+			'import'  => ! empty( $state['import'] ),
+			'files'   => (int) ( $state['files'] ?? 0 ),
+			'entry'   => (int) ( $state['entry'] ?? 0 ),
+			'entries' => (int) ( $state['entries'] ?? 0 ),
+			'tables'  => count( (array) ( $state['rep_tables'] ?? array() ) ),
+			'table'   => (int) ( $state['rep_index'] ?? 0 ),
+			'rows'    => (int) ( $state['rep_rows'] ?? 0 ),
 			'done'    => in_array( $state['step'], array( 'done', 'failed' ), true ),
 		);
 	}
