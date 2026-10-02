@@ -71,6 +71,8 @@ final class Admin {
 	 */
 	public function __construct() {
 		add_action( 'admin_menu', array( $this, 'register_menu' ) );
+		// An add-on's screen draws the same header bar, tabs and status pill.
+		add_action( 'sitecarry_admin_header', array( $this, 'render_header' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue' ) );
 		add_action( 'wp_ajax_sitecarry_start', array( $this, 'ajax_start' ) );
 		add_action( 'wp_ajax_sitecarry_tick', array( $this, 'ajax_tick' ) );
@@ -319,6 +321,51 @@ final class Admin {
 	}
 
 	/**
+	 * Screens an add-on has put beside the free ones.
+	 *
+	 * An add-on hooks `sitecarry_addon_screens` and returns slug => array( 'label' =>
+	 * the tab's name, 'callback' => what draws the screen ). Slugs must begin with
+	 * `sitecarry-` and must not be one of this plugin's own.
+	 *
+	 * @return array<string,array{label:string,callback:callable}>
+	 */
+	public static function addon_screens() {
+		$found = array();
+
+		/**
+		 * Lets an add-on add screens to the Sitecarry menu and tab bar.
+		 *
+		 * @param array $screens Slug => array( 'label' => string, 'callback' => callable ).
+		 */
+		foreach ( (array) apply_filters( 'sitecarry_addon_screens', array() ) as $slug => $screen ) {
+			$slug = sanitize_key( $slug );
+
+			if ( 0 !== strpos( $slug, 'sitecarry-' ) || isset( self::SCREENS[ $slug ] ) || empty( $screen['label'] ) || empty( $screen['callback'] ) || ! is_callable( $screen['callback'] ) ) {
+				continue;
+			}
+
+			$found[ $slug ] = array(
+				'label'    => (string) $screen['label'],
+				'callback' => $screen['callback'],
+			);
+		}
+
+		return $found;
+	}
+
+	/**
+	 * Draws the bar every Sitecarry screen opens with, for a screen an add-on owns.
+	 *
+	 * @param string $screen Menu slug of the screen being drawn.
+	 * @return void
+	 */
+	public function render_header( $screen ) {
+		list( , $pill ) = $this->protection( Chain::manifests(), Settings::all() );
+
+		require SITECARRY_PLUGIN_DIR . 'includes/admin/partial-header.php';
+	}
+
+	/**
 	 * Adds the top-level menu.
 	 */
 	public function register_menu() {
@@ -350,6 +397,17 @@ final class Admin {
 				array( $this, $screen[1] )
 			);
 		}
+
+		foreach ( self::addon_screens() as $slug => $screen ) {
+			$this->hooks[] = add_submenu_page(
+				self::MENU_SLUG,
+				$screen['label'],
+				$screen['label'],
+				self::CAPABILITY,
+				$slug,
+				$screen['callback']
+			);
+		}
 	}
 
 	/**
@@ -363,7 +421,7 @@ final class Admin {
 		// is a screen whose controls quietly do nothing.
 		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 
-		if ( ! in_array( $hook, $this->hooks, true ) && ! isset( self::SCREENS[ $page ] ) ) {
+		if ( ! in_array( $hook, $this->hooks, true ) && ! isset( self::SCREENS[ $page ] ) && ! isset( self::addon_screens()[ $page ] ) ) {
 			return;
 		}
 

@@ -100,7 +100,12 @@ final class Step_Database implements Step_Interface {
 		$chunk     = isset( $db['chunk'] ) ? max( self::MIN_CHUNK_ROWS, (int) $db['chunk'] ) : self::CHUNK_ROWS;
 		$describe  = array();
 		$complete  = false;
-		$escape    = array( $wpdb, '_real_escape' );
+		// _real_escape() swaps every % for a per-request hash that only prepare()
+		// and query() turn back. Written to the dump as it came, each % in the data
+		// (Elementor's encoded settings, URLs) became a hash that never came back.
+		$escape    = static function ( $value ) use ( $wpdb ) {
+			return $wpdb->remove_placeholder_escape( $wpdb->_real_escape( $value ) );
+		};
 		$collected = '';
 		$bytes     = isset( $db['bytes'] ) ? (int) $db['bytes'] : 0;
 

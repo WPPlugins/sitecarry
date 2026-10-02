@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.38.1
+Stable tag: 1.39.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -489,6 +489,10 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.39.0 =
+* **Fixed: a % in your content came back as a long code after a restore.** Elementor's encoded settings and some URLs have a % in them. The backup wrote each one as WordPress's internal placeholder, so the restored site could stop with a critical error. New backups are written correctly, and a package made by an older version is put right as it is restored.
+* For add-ons: a filter, `sitecarry_addon_screens`, lets an add-on put its own screen in the Sitecarry menu and tab bar, with the same header and status bar. Nothing changes on a site with no add-on.
 
 = 1.38.1 =
 * **Resume.** A restore that stopped, for a full disk, a file that could not be written or a

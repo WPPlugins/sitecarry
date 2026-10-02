@@ -25,6 +25,11 @@ $tabs = array(
 	'sitecarry-notifications' => __( 'Notifications', 'sitecarry' ),
 );
 
+// Screens an add-on has added come after the free ones.
+foreach ( \Dotance\Sitecarry\Admin\Admin::addon_screens() as $addon_slug => $addon_screen ) {
+	$tabs[ $addon_slug ] = $addon_screen['label'];
+}
+
 ?>
 <header class="sitecarry-app">
 	<div class="sitecarry-brand">

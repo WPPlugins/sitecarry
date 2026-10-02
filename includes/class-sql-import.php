@@ -184,6 +184,19 @@ final class Sql_Import {
 	}
 
 	/**
+	 * Turns WordPress's placeholder hash back into the % it stands for.
+	 *
+	 * Packages made before 1.39.0 hold the hash where the data had a %, one
+	 * hash per request that wrote them. Left alone it breaks the restored site.
+	 *
+	 * @param string $statement Statement from the export.
+	 * @return string
+	 */
+	public static function restore_percent( $statement ) {
+		return preg_replace( '/\{[0-9a-f]{64}\}/', '%', $statement );
+	}
+
+	/**
 	 * Runs one statement, retargeted and checked.
 	 *
 	 * @param \wpdb  $db        Database.
@@ -198,6 +211,7 @@ final class Sql_Import {
 		}
 
 		$statement = \Sitecarry_Prefix::retable( $statement, $from, $to );
+		$statement = self::restore_percent( $statement );
 
 		if ( ! preg_match( '/^\s*(?:' . \Sitecarry_Prefix::HEADS . ')\s+`([^`]+)`/i', $statement, $m ) ) {
 			// Anything that is not a table statement — a SET, a stray blank — is
