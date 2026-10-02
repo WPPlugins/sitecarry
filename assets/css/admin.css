@@ -2791,3 +2791,15 @@
 .sitecarry-imp-now .sitecarry-bar {
 	overflow: hidden;
 }
+
+.sitecarry-imp-stopped {
+	align-items: center;
+}
+
+.sitecarry-imp-stopped > span {
+	flex: 1;
+}
+
+.sitecarry-imp-stopped .sitecarry-btn {
+	flex-shrink: 0;
+}

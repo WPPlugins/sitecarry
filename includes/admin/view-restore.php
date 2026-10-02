@@ -37,6 +37,13 @@ $steps = array(
 
 		<div class="sitecarry-imp-cols">
 			<section class="sitecarry-card sitecarry-imp-main" id="scy-card">
+				<?php // A restore that stopped is offered first: carrying it on is almost always what is wanted. ?>
+				<div class="sitecarry-callout is-bad sitecarry-imp-stopped" id="scy-stopped" role="alert" hidden>
+					<?php Icons::render( 'alert', 20, 2.2 ); ?>
+					<span><strong id="scy-stopped-title"></strong><br><span id="scy-stopped-text"></span></span>
+					<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="scy-stopped-resume"><?php Icons::render( 'rotate', 16, 2.2 ); ?><?php esc_html_e( 'Resume', 'sitecarry' ); ?></button>
+				</div>
+
 				<ol class="sitecarry-stepper sitecarry-imp-steps" id="scy-steps" aria-label="<?php esc_attr_e( 'Progress', 'sitecarry' ); ?>">
 					<?php foreach ( $steps as $index => $label ) : ?>
 						<li data-step="<?php echo esc_attr( (string) $index ); ?>"><i><?php echo esc_html( (string) ( $index + 1 ) ); ?></i><span><?php echo esc_html( $label ); ?></span></li>
@@ -172,7 +179,10 @@ $steps = array(
 					</div>
 					<ol class="sitecarry-imp-list" id="scy-run-list"></ol>
 					<div class="sitecarry-callout is-bad" id="scy-run-fail" role="alert" hidden><?php Icons::render( 'alert', 19, 2.2 ); ?><span></span></div>
-					<div class="sitecarry-imp-actions"><button type="button" class="sitecarry-btn" id="scy-run-reload" hidden><?php esc_html_e( 'Back to Restore', 'sitecarry' ); ?></button></div>
+					<div class="sitecarry-imp-actions">
+						<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="scy-run-resume" hidden><?php Icons::render( 'rotate', 16, 2.2 ); ?><?php esc_html_e( 'Resume', 'sitecarry' ); ?></button>
+						<button type="button" class="sitecarry-btn" id="scy-run-reload" hidden><?php esc_html_e( 'Back to Restore', 'sitecarry' ); ?></button>
+					</div>
 				</div>
 
 				<?php // Done. ?>

@@ -10,6 +10,7 @@ namespace Dotance\Sitecarry\Admin;
 use Dotance\Sitecarry\Chain;
 use Dotance\Sitecarry\Connect;
 use Dotance\Sitecarry\History;
+use Dotance\Sitecarry\Import;
 use Dotance\Sitecarry\Installer;
 use Dotance\Sitecarry\Job;
 use Dotance\Sitecarry\Notifier;
@@ -470,8 +471,10 @@ The backups themselves are not touched — only the record of what has happened.
 				'piece'    => $piece,
 				'folder'   => 'wp-content/uploads/sitecarry/',
 				'running'  => (string) ( Restore::running()['id'] ?? '' ),
+				'stopped'  => Import::stopped_card(),
 				'loginUrl' => wp_login_url(),
 				'homeUrl'  => home_url( '/' ),
+				'host'     => (string) wp_parse_url( home_url(), PHP_URL_HOST ),
 				'i18n'     => array(
 					'chooseFile'    => __( 'Choose a file', 'sitecarry' ),
 					'uploading'     => __( 'Uploading', 'sitecarry' ),
@@ -527,11 +530,13 @@ The backups themselves are not touched — only the record of what has happened.
 					/* translators: 1: this step, 2: how many steps. */
 					'stepOf'        => __( 'step %1$s of %2$s', 'sitecarry' ),
 					'stopped'       => __( 'The restore stopped', 'sitecarry' ),
-					'stoppedSwapped' => __( 'It stopped after the database was swapped in, so the site is part old and part new. Start the restore again from the same package.', 'sitecarry' ),
-					'stoppedClean'  => __( 'It stopped before anything on the site was replaced, so the site is exactly as it was.', 'sitecarry' ),
+					'stoppedSwapped' => __( 'It stopped after the database was swapped in, so the site is part old and part new. Resume carries on from where it stopped.', 'sitecarry' ),
+					'stoppedClean'  => __( 'It stopped before anything on the site was replaced, so the site is exactly as it was. Resume carries on from where it stopped.', 'sitecarry' ),
 					'lostContact'   => __( 'Lost contact with the server. Reload this page; if the restore is still running it carries on, and the site comes back by itself after a while otherwise.', 'sitecarry' ),
 					'doneSame'      => __( 'Reloading…', 'sitecarry' ),
 					'filesWord'     => __( 'files', 'sitecarry' ),
+					/* translators: %s: when the package was made. */
+					'stoppedTitle'  => __( 'A restore of the package of %s stopped', 'sitecarry' ),
 					'notZip'        => __( 'That is not a .zip file. A package ends in _archive.zip.', 'sitecarry' ),
 					/* translators: %s: when the package was made. */
 					'packageOf'     => __( 'Package of %s', 'sitecarry' ),

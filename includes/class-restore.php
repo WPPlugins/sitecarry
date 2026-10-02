@@ -408,6 +408,12 @@ final class Restore {
 			return new \WP_Error( 'sitecarry_restore_none', __( 'No restore is in progress.', 'sitecarry' ) );
 		}
 
+		// A restore that has ended is not carried on by asking again: that would mark a
+		// stopped one finished. Carrying a stopped one on is resume()'s job.
+		if ( in_array( $state['step'], array( 'done', 'failed' ), true ) ) {
+			return self::progress( $state );
+		}
+
 		$budget = Budget::from_environment();
 
 		// The option's timestamp is what stops a dead restore locking the site out, so
@@ -442,8 +448,10 @@ final class Restore {
 					$state['step'] = 'done';
 			}
 		} catch ( \Throwable $e ) {
-			$state['step']  = 'failed';
-			$state['error'] = $e->getMessage();
+			// Where it stopped, so that it can be carried on from there.
+			$state['failed_at'] = $state['step'];
+			$state['step']      = 'failed';
+			$state['error']     = $e->getMessage();
 		}
 
 		if ( in_array( $state['step'], array( 'done', 'failed' ), true ) ) {
@@ -1452,6 +1460,125 @@ final class Restore {
 		}
 
 		return is_string( $ticket ) && '' !== $ticket && hash_equals( (string) $state['ticket'], hash( 'sha256', $ticket ) );
+	}
+
+	/**
+	 * The restore that stopped, if the newest one on this site is such a one.
+	 *
+	 * A restore that failed leaves its state beside the package, and the package stays.
+	 * The newest state decides: a later restore that finished means the stopped one no
+	 * longer matters. A week-old failure is not offered either.
+	 *
+	 * @return array id, error, swapped, import, safety and at; empty when there is none.
+	 */
+	public static function stopped() {
+		if ( ! empty( self::running()['id'] ) ) {
+			return array();
+		}
+
+		$best = array();
+		$time = 0;
+
+		foreach ( (array) glob( Paths::storage_dir() . '*_restore_state.json' ) as $file ) {
+			$id    = substr( basename( $file ), 0, -strlen( '_restore_state.json' ) );
+			$mtime = (int) filemtime( $file );
+
+			if ( ! Paths::is_valid_job_id( $id ) || $mtime < $time || time() - $mtime > 7 * DAY_IN_SECONDS ) {
+				continue;
+			}
+
+			$state = self::state( $id );
+
+			if ( ! is_array( $state ) ) {
+				continue;
+			}
+
+			$time = $mtime;
+			$best = 'failed' === ( $state['step'] ?? '' ) && is_readable( (string) Paths::job_file( $id, 'archive.zip' ) )
+				? array(
+					'id'      => $id,
+					'error'   => (string) ( $state['error'] ?? '' ),
+					'swapped' => ! empty( $state['swapped'] ),
+					'import'  => ! empty( $state['import'] ),
+					'safety'  => ! empty( $state['safety'] ),
+					'at'      => $mtime,
+				)
+				: array();
+		}
+
+		return $best;
+	}
+
+	/**
+	 * Carries a stopped restore on from the step it stopped in.
+	 *
+	 * Nothing is done again that was done: the database import goes on from where it
+	 * was, the files from the last one written. After a swap the site is already
+	 * running on the package's database, and that is never redone.
+	 *
+	 * @param string $id          Job id.
+	 * @param string $ticket_hash For an import, sha256 of a new secret to carry it on
+	 *                            with, because the old one left with the person's tab.
+	 * @return array|\WP_Error The state it carries on from.
+	 */
+	public static function resume( $id, $ticket_hash = '' ) {
+		$state = Paths::is_valid_job_id( $id ) ? self::state( $id ) : null;
+
+		if ( ! $state || 'failed' !== ( $state['step'] ?? '' ) ) {
+			return new \WP_Error( 'sitecarry_resume_none', __( 'There is no stopped restore to carry on.', 'sitecarry' ) );
+		}
+
+		if ( ! empty( self::running()['id'] ) || '' !== Background::running_job_id() ) {
+			return new \WP_Error( 'sitecarry_resume_busy', __( 'Something else is running on this site. Let it finish first.', 'sitecarry' ) );
+		}
+
+		$archive = Paths::job_file( $id, 'archive.zip' );
+
+		if ( is_wp_error( $archive ) || ! is_readable( $archive ) ) {
+			return new \WP_Error( 'sitecarry_resume_gone', __( 'The package is not on this server any more, so the restore cannot be carried on. Bring it in again from the Restore tab.', 'sitecarry' ) );
+		}
+
+		$steps   = array( 'download', 'safety', 'database', 'replace', 'swap', 'files', 'finish' );
+		$swapped = ! empty( $state['swapped'] );
+		$at      = (string) ( $state['failed_at'] ?? '' );
+
+		// A state written before the step was recorded: after a swap it can only have
+		// been the files, before it the database.
+		if ( ! in_array( $at, $steps, true ) ) {
+			$at = $swapped ? 'files' : 'database';
+		}
+
+		// Past the swap, the swap is never run again.
+		if ( $swapped && in_array( $at, array( 'download', 'safety', 'database', 'replace', 'swap' ), true ) ) {
+			$at = 'files';
+		}
+
+		if ( ! empty( $state['import'] ) ) {
+			if ( '' === $ticket_hash ) {
+				return new \WP_Error( 'sitecarry_resume_ticket', __( 'An import needs a new secret to be carried on with.', 'sitecarry' ) );
+			}
+
+			$state['ticket'] = $ticket_hash;
+
+			// Stopped by an earlier version, after the swap: the package's plugins and
+			// theme are still named in the database while their files are half here.
+			if ( $swapped && ! isset( $state['pkg_plugins'] ) ) {
+				$state['pre_template']   = (string) get_option( 'template', '' );
+				$state['pre_stylesheet'] = (string) get_option( 'stylesheet', '' );
+
+				self::safe_mode( $state );
+			}
+		}
+
+		unset( $state['error'] );
+
+		$state['step']  = $at;
+		$state['log'][] = __( 'Carrying on from where it stopped.', 'sitecarry' );
+
+		self::save( $id, $state );
+		self::hold( $id, $swapped );
+
+		return $state;
 	}
 
 	/**

@@ -47,7 +47,7 @@ final class Import {
 	 * Registers the endpoints.
 	 */
 	public static function init() {
-		foreach ( array( 'chunk', 'finish', 'scan', 'link_check', 'link_fetch', 'inspect', 'start' ) as $action ) {
+		foreach ( array( 'chunk', 'finish', 'scan', 'link_check', 'link_fetch', 'inspect', 'start', 'resume' ) as $action ) {
 			add_action( 'wp_ajax_sitecarry_import_' . $action, array( __CLASS__, 'ajax_' . $action ) );
 		}
 
@@ -571,6 +571,62 @@ final class Import {
 			array(
 				'import'   => $elsewhere,
 				'ticket'   => $ticket,
+				'loginUrl' => wp_login_url(),
+			)
+		);
+	}
+
+	/**
+	 * What the Restore tab shows when the last restore stopped.
+	 *
+	 * @return array Empty when nothing stopped.
+	 */
+	public static function stopped_card() {
+		$stopped = Restore::stopped();
+
+		if ( ! $stopped ) {
+			return array();
+		}
+
+		$package = self::describe( $stopped['id'] );
+
+		return array(
+			'id'      => $stopped['id'],
+			'when'    => $package['when'],
+			'error'   => $stopped['error'],
+			'swapped' => $stopped['swapped'],
+			'import'  => $stopped['import'],
+		);
+	}
+
+	/**
+	 * Carries a restore that stopped on from where it stopped.
+	 *
+	 * Asked by an administrator, which after an import's swap means one who has signed
+	 * in again with the other site's account.
+	 */
+	public static function ajax_resume() {
+		self::guard();
+
+		$id      = self::field( 'id' );
+		$stopped = Restore::stopped();
+
+		if ( empty( $stopped['id'] ) || $stopped['id'] !== $id ) {
+			self::fail( __( 'There is no stopped restore to carry on.', 'sitecarry' ) );
+		}
+
+		$ticket = $stopped['import'] ? bin2hex( random_bytes( 20 ) ) : '';
+		$state  = Restore::resume( $id, $stopped['import'] ? hash( 'sha256', $ticket ) : '' );
+
+		if ( is_wp_error( $state ) ) {
+			self::fail( $state->get_error_message() );
+		}
+
+		wp_send_json_success(
+			array(
+				'import'   => $stopped['import'],
+				'ticket'   => $ticket,
+				'safety'   => $stopped['safety'],
 				'loginUrl' => wp_login_url(),
 			)
 		);

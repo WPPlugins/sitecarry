@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.38.0
+Stable tag: 1.38.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -156,6 +156,20 @@ supply, commonly `https://hooks.slack.com/...`.
 * Terms of service: [https://discord.com/terms](https://discord.com/terms)
 * Privacy policy: [https://discord.com/privacy](https://discord.com/privacy)
 
+**Another site, by migration link** — used only when you open Restore, choose
+Migration link, and paste a link and key that someone gave you (or that you made on
+your other site). Sitecarry then sends HTTP requests to the address in that link,
+which is a site you name, normally another site running Sitecarry: one request for the
+description of the package, then requests for the archive in pieces. What is sent: the
+link's token, which is already part of the address, and a signature made with the
+package's restore passphrase. The passphrase itself is never sent. What comes back is
+the package, which holds that site's files and a full database export, and is saved in
+`wp-content/uploads/sitecarry/`. Requests go through WordPress's safe HTTP function, so
+addresses on a private network are refused. Nothing is sent until you press **Check
+link**. The downloadable installer does the same when you paste a link into it. The
+terms are those of the site you name. On the site that made the link, Sitecarry only
+answers requests that carry both the token and a valid signature, and contacts no one
+itself.
 **Your own site** — Sitecarry sends an HTTP request to your site's own
 `admin-ajax.php` to start and continue a background backup. That is a loopback
 request to your server, not a third party.
@@ -476,6 +490,17 @@ Screenshots, what is inside, the release history and answers to setup questions 
 
 == Changelog ==
 
+= 1.38.1 =
+* **Resume.** A restore that stopped, for a full disk, a file that could not be written or a
+  host that cut a request, is now carried on from where it stopped instead of started
+  again. The Restore tab offers it as soon as it opens, and the stopped screen has the
+  button too. After an import's swap you sign in with the old site's administrator first,
+  as the screen says. Nothing already done is done again, and the swap never is.
+* Fixed: an import onto a site that did not have the package's folders failed to write
+  files, and the package's plugins and theme were loaded before their files were all there,
+  which could stop the import with a fatal error. Folders are made level by level now, and an
+  import runs on Sitecarry alone and the theme the site had until its files are in place.
+
 = 1.38.0 =
 * **A Restore tab.** If you hold a package (the archive and its key) you no longer need
   the installer, as long as the new site already has WordPress and Sitecarry. Open
@@ -562,6 +587,9 @@ Screenshots, what is inside, the release history and answers to setup questions 
   of a storage provider.
 
 == Upgrade Notice ==
+
+= 1.38.1 =
+A restore that stopped can now be carried on from where it stopped with a Resume button, and importing a package onto a fresh site no longer stops on missing folders.
 
 = 1.38.0 =
 Adds a Restore tab: restore a package from inside WordPress by uploading it or pasting a

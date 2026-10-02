@@ -732,6 +732,7 @@
 		rows = runRows( safety, elsewhere );
 		$( 'run-fail' ).hidden = true;
 		$( 'run-reload' ).hidden = true;
+		$( 'run-resume' ).hidden = true;
 		$( 'run-label' ).textContent = t.running;
 		$( 'run-step' ).textContent = '';
 		$( 'run-count' ).textContent = '';
@@ -872,7 +873,7 @@
 			stats.appendChild( box );
 		} );
 
-		$( 'done-lede' ).textContent = fmt( t.nowHolds, S.info ? S.info.here.host : '', S.pkg.when );
+		$( 'done-lede' ).textContent = fmt( t.nowHolds, S.info ? S.info.here.host : cfg.host, S.pkg.when );
 		$( 'done-signout' ).hidden = ! S.import;
 		$( 'done-login' ).href = S.loginUrl;
 		$( 'done-login' ).hidden = ! S.import;
@@ -901,6 +902,7 @@
 			info && 'undefined' !== typeof info.swapped ? ( info.swapped ? t.stoppedSwapped : t.stoppedClean ) : t.lostContact
 		);
 		$( 'run-reload' ).hidden = false;
+		$( 'run-resume' ).hidden = ! ( info && 'undefined' !== typeof info.swapped );
 
 		if ( info ) {
 			forget();
@@ -910,6 +912,56 @@
 	$( 'run-reload' ).addEventListener( 'click', function () {
 		window.location.reload();
 	} );
+
+	/**
+	 * Carries a restore that stopped on from where it stopped.
+	 *
+	 * @param {string} id   Package id.
+	 * @param {string} when When the package was made.
+	 */
+	function carryOn( id, when ) {
+		$( 'stopped' ).hidden = true;
+		$( 'run-resume' ).hidden = true;
+
+		post( 'import_resume', { id: id } ).then( function ( reply ) {
+			S.pkg      = { id: id, when: when || ( S.pkg ? S.pkg.when : '' ) };
+			S.import   = !! reply.import;
+			S.ticket   = reply.ticket;
+			S.loginUrl = reply.loginUrl || cfg.loginUrl;
+			S.safety   = !! reply.safety;
+
+			if ( S.import ) {
+				remember();
+			}
+
+			runOpen( S.safety, S.import );
+
+			return drive();
+		} ).catch( runStopped );
+	}
+
+	$( 'run-resume' ).addEventListener( 'click', function () {
+		carryOn( S.pkg.id, S.pkg.when );
+	} );
+
+	$( 'stopped-resume' ).addEventListener( 'click', function () {
+		carryOn( cfg.stopped.id, cfg.stopped.when );
+	} );
+
+	/**
+	 * A restore that stopped is offered first, before anything else on the page.
+	 */
+	function showStopped() {
+		var stopped = cfg.stopped;
+
+		if ( ! stopped || ! stopped.id ) {
+			return;
+		}
+
+		$( 'stopped-title' ).textContent = fmt( t.stoppedTitle, stopped.when );
+		$( 'stopped-text' ).textContent = ( stopped.error ? stopped.error + ' ' : '' ) + ( stopped.swapped ? t.stoppedSwapped : t.stoppedClean );
+		$( 'stopped' ).hidden = false;
+	}
 
 	/* ------------------------------------------------------------------
 	 * A restore that was already running when this page opened
@@ -926,6 +978,7 @@
 
 		if ( ! cfg.running ) {
 			forget();
+			showStopped();
 
 			return;
 		}
