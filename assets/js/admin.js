@@ -729,6 +729,123 @@
 			open.open = false;
 		} );
 	} );
+	/*
+	 * Migration links. A dialog that asks how long the link should last, makes it, and
+	 * shows the link and the key to copy. The key is the package's restore passphrase,
+	 * which is shown here once more on purpose: it is what the other installer asks for.
+	 */
+	var pullDialog = document.getElementById( 'sitecarry-pull-dialog' );
+
+	function pullStep( made ) {
+		document.getElementById( 'sitecarry-pull-form' ).hidden = made;
+		document.getElementById( 'sitecarry-pull-result' ).hidden = ! made;
+		document.getElementById( 'sitecarry-pull-go' ).hidden = made;
+		document.getElementById( 'sitecarry-pull-cancel' ).hidden = made;
+		document.getElementById( 'sitecarry-pull-revoke' ).hidden = ! made;
+		document.getElementById( 'sitecarry-pull-done' ).hidden = ! made;
+	}
+
+	if ( pullDialog ) {
+		var pullHash = '';
+
+		document.addEventListener( 'click', function ( event ) {
+			var opener = event.target.closest( '.sitecarry-pull-create' );
+
+			if ( ! opener ) {
+				return;
+			}
+
+			pullDialog.dataset.id = opener.dataset.id;
+			document.getElementById( 'sitecarry-pull-title' ).textContent = data.i18n.pullTitle.replace( '%s', opener.dataset.when );
+			document.getElementById( 'sitecarry-pull-error' ).hidden = true;
+			pullStep( false );
+			pullDialog.showModal();
+		} );
+
+		document.getElementById( 'sitecarry-pull-cancel' ).addEventListener( 'click', function () {
+			pullDialog.close();
+		} );
+
+		document.getElementById( 'sitecarry-pull-go' ).addEventListener( 'click', function () {
+			var go = this;
+			var life = pullDialog.querySelector( 'input[name="sitecarry-pull-life"]:checked' );
+			var failed = document.getElementById( 'sitecarry-pull-error' );
+
+			go.disabled = true;
+			failed.hidden = true;
+
+			post( 'pull_create', { id: pullDialog.dataset.id, lifetime: life ? life.value : '24h' } )
+				.then( function ( link ) {
+					pullHash = link.hash;
+					document.getElementById( 'sitecarry-pull-url' ).value = link.url;
+					document.getElementById( 'sitecarry-pull-key' ).value = link.key;
+					document.getElementById( 'sitecarry-pull-expires' ).textContent = link.expires;
+					pullStep( true );
+				} )
+				.catch( function ( error ) {
+					failed.querySelector( 'span' ).textContent = error.message;
+					failed.hidden = false;
+				} )
+				.then( function () {
+					go.disabled = false;
+				} );
+		} );
+
+		pullDialog.addEventListener( 'click', function ( event ) {
+			var copy = event.target.closest( '[data-copy]' );
+
+			if ( ! copy ) {
+				return;
+			}
+
+			var field = document.getElementById( copy.dataset.copy );
+
+			field.select();
+
+			( navigator.clipboard ? navigator.clipboard.writeText( field.value ) : Promise.reject() )
+				.catch( function () {
+					document.execCommand( 'copy' );
+				} )
+				.then( function () {
+					copy.textContent = data.i18n.copied;
+
+					window.setTimeout( function () {
+						copy.textContent = data.i18n.copy;
+					}, 1500 );
+				} );
+		} );
+
+		document.getElementById( 'sitecarry-pull-revoke' ).addEventListener( 'click', function () {
+			post( 'pull_revoke', { hash: pullHash } ).then( function () {
+				window.location.reload();
+			} ).catch( function ( error ) {
+				showError( error.message );
+			} );
+		} );
+
+		document.getElementById( 'sitecarry-pull-done' ).addEventListener( 'click', function () {
+			window.location.reload();
+		} );
+	}
+
+	document.addEventListener( 'click', function ( event ) {
+		var revoke = event.target.closest( '.sitecarry-pull-revoke' );
+
+		if ( ! revoke ) {
+			return;
+		}
+
+		revoke.disabled = true;
+
+		post( 'pull_revoke', { hash: revoke.dataset.hash } )
+			.then( function () {
+				window.location.reload();
+			} )
+			.catch( function ( error ) {
+				showError( error.message );
+				revoke.disabled = false;
+			} );
+	} );
 	// The review card only asks, and accepts any answer. It is hidden as soon as it is
 	// answered; the "Leave a review" link also opens WordPress.org in its own tab.
 	document.addEventListener( 'click', function ( event ) {

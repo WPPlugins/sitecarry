@@ -486,6 +486,13 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 											<?php esc_html_e( 'Rehearse', 'sitecarry' ); ?>
 										</button>
 										<?php endif; ?>
+										<?php if ( 'incremental' !== $package_type && $on_server ) : ?>
+										<button type="button" class="sitecarry-pull-create" data-id="<?php echo esc_attr( $package_id ); ?>"
+											data-when="<?php echo esc_attr( $stamp ? wp_date( $format, $stamp ) : $package_id ); ?>"
+											title="<?php esc_attr_e( 'Lets another site pull this package straight from here, with no download and upload by hand.', 'sitecarry' ); ?>">
+											<?php esc_html_e( 'Create migration link', 'sitecarry' ); ?>
+										</button>
+										<?php endif; ?>
 										<button type="button" class="sitecarry-danger sitecarry-delete"
 											data-id="<?php echo esc_attr( $package_id ); ?>"
 											data-describe="<?php echo esc_attr( $describe ); ?>"
@@ -605,6 +612,92 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 				</div>
 			<?php endif; ?>
 			</div>
+
+			<?php if ( $pull_links ) : ?>
+				<section class="sitecarry-card sitecarry-pull-links" id="sitecarry-pull-links">
+					<header class="sitecarry-card-head">
+						<h2><?php esc_html_e( 'Migration links', 'sitecarry' ); ?></h2>
+						<span class="sitecarry-count"><?php echo esc_html( number_format_i18n( count( $pull_links ) ) ); ?></span>
+						<span class="sitecarry-card-meta"><?php esc_html_e( 'Let another site pull a package straight from this server, so nothing has to be downloaded and uploaded by hand.', 'sitecarry' ); ?></span>
+					</header>
+					<ul class="sitecarry-pull-list">
+						<?php
+						foreach ( $pull_links as $link ) :
+							$taken = isset( $packages[ $link['id'] ]['created_at'] ) ? strtotime( (string) $packages[ $link['id'] ]['created_at'] ) : 0;
+
+							switch ( $link['state'] ) {
+								case 'progress':
+									$tone  = 'is-good';
+									$label = __( 'Being downloaded', 'sitecarry' );
+									$when  = sprintf(
+										/* translators: %s: when the link stops working. */
+										__( 'Expires %s', 'sitecarry' ),
+										wp_date( $format, (int) $link['expires'] )
+									);
+									break;
+								case 'used':
+									$tone  = '';
+									$label = __( 'Used', 'sitecarry' );
+									$when  = sprintf(
+										/* translators: %s: when the package was downloaded. */
+										__( 'Downloaded %s, now closed', 'sitecarry' ),
+										wp_date( $format, (int) $link['used_at'] )
+									);
+									break;
+								case 'revoked':
+									$tone  = 'is-bad';
+									$label = __( 'Revoked', 'sitecarry' );
+									$when  = sprintf(
+										/* translators: %s: when the link was revoked. */
+										__( 'Revoked %s', 'sitecarry' ),
+										wp_date( $format, (int) $link['revoked'] )
+									);
+									break;
+								case 'expired':
+									$tone  = '';
+									$label = __( 'Expired', 'sitecarry' );
+									$when  = sprintf(
+										/* translators: %s: when the link stopped working. */
+										__( 'Expired %s', 'sitecarry' ),
+										wp_date( $format, (int) $link['expires'] )
+									);
+									break;
+								default:
+									$tone  = 'is-warn';
+									$label = __( 'Waiting', 'sitecarry' );
+									$when  = sprintf(
+										/* translators: %s: when the link stops working. */
+										__( 'Not used yet. Expires %s', 'sitecarry' ),
+										wp_date( $format, (int) $link['expires'] )
+									);
+							}
+
+							$open = in_array( $link['state'], array( 'waiting', 'progress' ), true );
+							?>
+							<li>
+								<span class="sitecarry-package-icon"><?php Icons::render( 'link', 17, 2.2 ); ?></span>
+								<div class="sitecarry-pull-text">
+									<strong>
+										<?php
+										echo esc_html(
+											$taken
+												/* translators: %s: when the package was taken. */
+												? sprintf( __( 'Package of %s', 'sitecarry' ), wp_date( $format, $taken ) )
+												: $link['id']
+										);
+										?>
+									</strong>
+									<span><?php echo esc_html( $when ); ?></span>
+								</div>
+								<span class="sitecarry-pill <?php echo esc_attr( $tone ); ?>"><?php echo esc_html( $label ); ?></span>
+								<?php if ( $open ) : ?>
+									<button type="button" class="sitecarry-btn sitecarry-btn-sm sitecarry-pull-revoke" data-hash="<?php echo esc_attr( $link['hash'] ); ?>"><?php esc_html_e( 'Revoke', 'sitecarry' ); ?></button>
+								<?php endif; ?>
+							</li>
+						<?php endforeach; ?>
+					</ul>
+				</section>
+			<?php endif; ?>
 
 			<section class="sitecarry-card sitecarry-help">
 				<details class="sitecarry-why">
@@ -739,6 +832,51 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 			<div>
 				<button type="button" class="sitecarry-btn" id="sitecarry-restore-cancel"><?php esc_html_e( 'Cancel', 'sitecarry' ); ?></button>
 				<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="sitecarry-restore-go"><?php Icons::render( 'rotate', 16, 2.2 ); ?><?php esc_html_e( 'Restore this site', 'sitecarry' ); ?></button>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog class="sitecarry-dialog" id="sitecarry-pull-dialog" aria-labelledby="sitecarry-pull-title">
+		<div class="sitecarry-dialog-head">
+			<span class="sitecarry-dialog-icon"><?php Icons::render( 'link', 20, 2.2 ); ?></span>
+			<h2 id="sitecarry-pull-title"></h2>
+		</div>
+
+		<div class="sitecarry-dialog-body" id="sitecarry-pull-form">
+			<p><?php esc_html_e( 'Give the link and the key to whoever is setting up the other site. The installer there downloads this package straight from here. Nothing passes through anyone\'s computer.', 'sitecarry' ); ?></p>
+			<div class="sitecarry-row">
+				<div class="sitecarry-row-text">
+					<strong id="sitecarry-pull-life-label"><?php esc_html_e( 'Valid for', 'sitecarry' ); ?></strong>
+					<span><?php esc_html_e( 'It works for one download, and stops working after this long.', 'sitecarry' ); ?></span>
+				</div>
+				<div class="sitecarry-seg" role="radiogroup" aria-labelledby="sitecarry-pull-life-label">
+					<label><input class="sitecarry-visually-hidden" type="radio" name="sitecarry-pull-life" value="1h"><span><?php esc_html_e( '1 hour', 'sitecarry' ); ?></span></label>
+					<label><input class="sitecarry-visually-hidden" type="radio" name="sitecarry-pull-life" value="24h" checked><span><?php esc_html_e( '24 hours', 'sitecarry' ); ?></span></label>
+					<label><input class="sitecarry-visually-hidden" type="radio" name="sitecarry-pull-life" value="7d"><span><?php esc_html_e( '7 days', 'sitecarry' ); ?></span></label>
+				</div>
+			</div>
+			<div class="sitecarry-callout is-bad" id="sitecarry-pull-error" role="alert" hidden><?php Icons::render( 'alert', 19, 2.2 ); ?><span></span></div>
+		</div>
+
+		<div class="sitecarry-dialog-body" id="sitecarry-pull-result" hidden>
+			<label class="sitecarry-field"><span><?php esc_html_e( 'Link', 'sitecarry' ); ?></span>
+				<span class="sitecarry-copyrow"><input type="text" id="sitecarry-pull-url" readonly><button type="button" class="sitecarry-btn" data-copy="sitecarry-pull-url"><?php esc_html_e( 'Copy', 'sitecarry' ); ?></button></span>
+				<span class="sitecarry-hint" id="sitecarry-pull-expires"></span>
+			</label>
+			<label class="sitecarry-field"><span><?php esc_html_e( 'Key', 'sitecarry' ); ?></span>
+				<span class="sitecarry-copyrow"><input type="text" id="sitecarry-pull-key" readonly><button type="button" class="sitecarry-btn" data-copy="sitecarry-pull-key"><?php esc_html_e( 'Copy', 'sitecarry' ); ?></button></span>
+				<span class="sitecarry-hint"><?php esc_html_e( 'The restore passphrase of this package. Without it the link downloads nothing, and it is never sent over the internet: the installer proves it knows it.', 'sitecarry' ); ?></span>
+			</label>
+			<div class="sitecarry-callout is-warn"><?php Icons::render( 'lock', 19, 2.2 ); ?><span><strong><?php esc_html_e( 'Send the link and the key by different routes,', 'sitecarry' ); ?></strong> <?php esc_html_e( 'for example the link by email and the key by chat. A package holds your whole database.', 'sitecarry' ); ?></span></div>
+		</div>
+
+		<div class="sitecarry-dialog-foot">
+			<span><?php esc_html_e( 'You can revoke it any time from Migration links.', 'sitecarry' ); ?></span>
+			<div>
+				<button type="button" class="sitecarry-btn" id="sitecarry-pull-cancel"><?php esc_html_e( 'Cancel', 'sitecarry' ); ?></button>
+				<button type="button" class="sitecarry-btn" id="sitecarry-pull-revoke" hidden><?php esc_html_e( 'Revoke link', 'sitecarry' ); ?></button>
+				<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="sitecarry-pull-go"><?php Icons::render( 'link', 16, 2.2 ); ?><?php esc_html_e( 'Create link', 'sitecarry' ); ?></button>
+				<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="sitecarry-pull-done" hidden><?php esc_html_e( 'Done', 'sitecarry' ); ?></button>
 			</div>
 		</div>
 	</dialog>

@@ -41,6 +41,7 @@ final class Icons {
 		'send'    => '<path d="M22 2 11 13"></path><path d="M22 2l-7 20-4-9-9-4 20-7z"></path>',
 		'archive' => '<rect x="3" y="4" width="18" height="4" rx="1"></rect><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"></path><path d="M10 12h4"></path>',
 		'plus'    => '<path d="M12 5v14"></path><path d="M5 12h14"></path>',
+		'link'    => '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path>',
 		'star'    => '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z"></path>',
 	);
 

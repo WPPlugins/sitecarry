@@ -16,6 +16,7 @@ use Dotance\Sitecarry\Notifier;
 use Dotance\Sitecarry\Paths;
 use Dotance\Sitecarry\Plugin;
 use Dotance\Sitecarry\Protection;
+use Dotance\Sitecarry\Pull;
 use Dotance\Sitecarry\Review;
 use Dotance\Sitecarry\Runner;
 use Dotance\Sitecarry\Background;
@@ -82,6 +83,8 @@ final class Admin {
 		add_action( 'wp_ajax_sitecarry_restore_check', array( $this, 'ajax_restore_check' ) );
 		add_action( 'wp_ajax_sitecarry_clear_history', array( $this, 'ajax_clear_history' ) );
 		add_action( 'wp_ajax_sitecarry_review', array( $this, 'ajax_review' ) );
+		add_action( 'wp_ajax_sitecarry_pull_create', array( $this, 'ajax_pull_create' ) );
+		add_action( 'wp_ajax_sitecarry_pull_revoke', array( $this, 'ajax_pull_revoke' ) );
 		add_action( 'admin_post_sitecarry_download', array( $this, 'download' ) );
 		add_action( 'admin_post_sitecarry_installer', array( $this, 'download_installer' ) );
 		add_action( 'admin_post_sitecarry_settings', array( $this, 'save_settings' ) );
@@ -409,6 +412,10 @@ final class Admin {
 					'skipped'   => __( 'Skipped', 'sitecarry' ),
 					'failedSwapped' => __( 'The restore stopped after the database was swapped in, so the site is part old and part new. Run the restore again, or restore the safety backup that appears in the list.', 'sitecarry' ),
 					'failedClean' => __( 'The restore stopped before anything on the site was replaced, so the site is exactly as it was.', 'sitecarry' ),
+					/* translators: %s: when the backup was taken. */
+					'pullTitle' => __( 'Migration link for %s', 'sitecarry' ),
+					'copied'    => __( 'Copied', 'sitecarry' ),
+					'copy'      => __( 'Copy', 'sitecarry' ),
 					'of'        => __( 'of', 'sitecarry' ),
 					'leaveOpen' => __( 'Leave this tab open', 'sitecarry' ),
 					'restoreStopped' => __( 'Restore stopped', 'sitecarry' ),
@@ -991,6 +998,49 @@ The backups themselves are not touched — only the record of what has happened.
 	}
 
 	/**
+	 * Makes a migration link for a package.
+	 */
+	public function ajax_pull_create() {
+		$this->guard();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id       = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$lifetime = isset( $_POST['lifetime'] ) ? sanitize_key( wp_unslash( $_POST['lifetime'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		$link = Pull::create( $id, $lifetime );
+
+		if ( is_wp_error( $link ) ) {
+			wp_send_json_error( array( 'message' => $link->get_error_message() ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'url'     => $link['url'],
+				'key'     => $link['key'],
+				'hash'    => $link['hash'],
+				'expires' => wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $link['expires'] ),
+			)
+		);
+	}
+
+	/**
+	 * Ends a migration link.
+	 */
+	public function ajax_pull_revoke() {
+		$this->guard();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$hash = isset( $_POST['hash'] ) ? sanitize_key( wp_unslash( $_POST['hash'] ) ) : '';
+
+		if ( ! Pull::revoke( $hash ) ) {
+			wp_send_json_error( array( 'message' => __( 'That link no longer exists.', 'sitecarry' ) ) );
+		}
+
+		wp_send_json_success();
+	}
+
+	/**
 	 * Records the answer to the review request.
 	 */
 	public function ajax_review() {
@@ -1054,6 +1104,8 @@ The backups themselves are not touched — only the record of what has happened.
 		$database_problem = Plugin::database_problem();
 
 		Review::touch();
+
+		$pull_links = Pull::listing();
 
 		$screen                 = self::MENU_SLUG;
 		list( $protect, $pill ) = $this->protection( $packages, $settings );

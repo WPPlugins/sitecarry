@@ -48,6 +48,9 @@ final class Plugin {
 
 		Restore::init();
 
+		// Answers a migration link before WordPress draws anything; a request without one costs a single isset().
+		Pull::init();
+
 		if ( is_admin() ) {
 			new Admin\Admin();
 		}

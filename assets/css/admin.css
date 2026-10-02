@@ -2196,3 +2196,63 @@
 	flex: 1;
 	width: auto;
 }
+
+/* ---------- Migration links ---------- */
+
+.sitecarry-pull-links {
+	gap: 8px;
+}
+
+.sitecarry-pull-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sitecarry-pull-list li {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding: 14px 0;
+	border-top: 1px solid var(--scy-line-soft);
+}
+
+.sitecarry-pull-text {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+}
+
+.sitecarry-pull-text span {
+	color: var(--scy-mute);
+	font-size: 12.5px;
+}
+
+.sitecarry-copyrow {
+	display: flex;
+	gap: 8px;
+}
+
+.sitecarry-copyrow input {
+	flex: 1;
+	min-width: 0;
+	background: var(--scy-soft);
+	font-family: var(--scy-mono);
+	font-size: 12.5px;
+}
+
+.sitecarry-dialog-body[hidden] {
+	display: none;
+}
+
+#sitecarry-pull-dialog .sitecarry-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+#sitecarry-pull-dialog button[hidden] {
+	display: none;
+}

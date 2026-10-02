@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.36.1
+Stable tag: 1.37.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -50,6 +50,9 @@ rolling a site back.
   tables of its own, swapped in atomically, and the files put back afterwards
 * Restores from a package that is **only in storage**: Sitecarry downloads it back
   from Google Drive, S3 or FTP first, resuming if the request runs out of time
+* **Migration links** — move a site to another server without downloading and
+  uploading a gigabyte by hand: create a link on the old site, paste it into the
+  installer on the new one, and the package travels straight between the two servers
 * Standalone `installer.php` for moving a site to a different server, where there is
   no WordPress to press a button in
 * Serialization-safe URL rewriting, so page builder content survives the move
@@ -382,6 +385,19 @@ it along; the email is the one copy that is not on it. It is never sent to Slack
 Discord. The installer itself is never attached: it is made on the Backups screen and
 is never written to disk.
 
+= How does a migration link work, and is it safe? =
+
+On the old site, open the More menu of a full backup and choose **Create migration link**. You
+get a link and a key (the package's restore passphrase). On the new server, upload only
+`installer.php`, open it, enter the key, and paste the link where it says the archive is
+missing. The installer downloads the package from the old site itself, a piece at a time, and
+then restores it. Nothing goes through your own computer.
+
+The link names one package, works for one download and stops after the time you chose (an
+hour, a day or a week). You can revoke it at any time. It is not enough on its own: every
+request must carry a signature made with the key, and the key itself is never sent anywhere.
+Send the link and the key by different routes. A package holds your whole database.
+
 = Can I restore while the site is live? =
 
 Yes, and visitors see a short "being restored" page while it runs — no file is
@@ -441,8 +457,19 @@ Screenshots, what is inside, the release history and answers to setup questions 
 4. Being told when a backup fails, by email or into Slack or Discord, and a preview of what the email says.
 5. Restore this site: what will be replaced, a safety backup of the site as it is now, and the checks made before anything changes.
 6. The notification email: your newest backups with where each is stored, its checksum and the restore passphrase, so the details are in your inbox even if the site will not open.
+7. Moving a site without downloading anything: a migration link and its key, to send by different routes. The link works once, expires, and can be revoked.
+8. The installer on the new server: paste the migration link and the backup comes straight from the old site, with nothing downloaded to your computer first.
 
 == Changelog ==
+
+= 1.37.0 =
+* **Migration links.** Create one from a full backup's More menu and paste it into the
+  installer on the new server: the package is downloaded straight from the old site,
+  piece by piece and resumable, so nothing passes through your computer. A link works
+  for one download, lasts an hour, a day or a week, can be revoked, and is useless
+  without the key, which is never sent: the installer signs each request with it.
+* The installer has the new look, shows its four steps, and says what to do when the
+  archive is not beside it.
 
 = 1.36.1 =
 * Fixed: a long email address under Alerts on the Backups screen was broken in the
@@ -507,18 +534,11 @@ Screenshots, what is inside, the release history and answers to setup questions 
 * New filter `sitecarry_storage_client` for anything that needs to stand in front
   of a storage provider.
 
-= 1.34.0 =
-* **Restore this site, from the screen.** Press Restore next to a package and it
-  goes back: the database is rebuilt in tables of its own and swapped in with one
-  atomic rename, then the files are put back through WordPress's own filesystem
-  API. It offers to back the site up first, it never touches wp-config.php, your
-  packages or Sitecarry itself, and it keeps the tables it replaced for two days.
-* Moving a site to a different server still uses the downloadable installer, and a
-  package taken on another site is refused here rather than half-restored.
-* The importer that a rehearsal and a restore share now lives in one file, so the
-  most dangerous code in the plugin has one source.
-
 == Upgrade Notice ==
+
+= 1.37.0 =
+Adds migration links: move a site to another server without downloading and uploading
+the package by hand.
 
 = 1.36.0 =
 A redesigned admin, a safer Restore screen, and notification emails that carry the
