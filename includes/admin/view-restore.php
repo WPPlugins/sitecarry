@@ -112,7 +112,7 @@ $steps = array(
 				<div class="sitecarry-imp-pane" id="scy-xfer" hidden>
 					<h2 id="scy-xfer-title"></h2>
 					<div class="sitecarry-imp-file">
-						<span class="sitecarry-imp-file-icon"><?php Icons::render( 'archive', 20, 2.1 ); ?></span>
+						<span class="sitecarry-imp-file-icon"><?php Icons::brand( 44 ); ?></span>
 						<div>
 							<span class="sitecarry-mono" id="scy-xfer-name"></span>
 							<span id="scy-xfer-size"></span>
@@ -132,7 +132,7 @@ $steps = array(
 				<div class="sitecarry-imp-pane" id="scy-s2" hidden>
 					<h2><?php esc_html_e( 'Is this the right package?', 'sitecarry' ); ?></h2>
 					<div class="sitecarry-imp-package">
-						<span class="sitecarry-imp-file-icon"><?php Icons::render( 'archive', 22, 2.1 ); ?></span>
+						<span class="sitecarry-imp-file-icon"><?php Icons::brand( 44 ); ?></span>
 						<div>
 							<strong id="scy-pkg-when"></strong>
 							<span class="sitecarry-mono" id="scy-pkg-name"></span>
@@ -207,7 +207,7 @@ $steps = array(
 				<section class="sitecarry-card">
 					<h2><?php esc_html_e( 'What you need', 'sitecarry' ); ?></h2>
 					<ul class="sitecarry-imp-need">
-						<li><span class="sitecarry-imp-need-icon"><?php Icons::render( 'archive', 16, 2.2 ); ?></span><span><strong><?php esc_html_e( 'The archive', 'sitecarry' ); ?></strong><em><?php esc_html_e( 'the _archive.zip file', 'sitecarry' ); ?></em></span><span class="sitecarry-pill is-accent"><?php esc_html_e( 'Required', 'sitecarry' ); ?></span></li>
+						<li><span class="sitecarry-imp-need-icon"><?php Icons::brand( 30 ); ?></span><span><strong><?php esc_html_e( 'The archive', 'sitecarry' ); ?></strong><em><?php esc_html_e( 'the _archive.zip file', 'sitecarry' ); ?></em></span><span class="sitecarry-pill is-accent"><?php esc_html_e( 'Required', 'sitecarry' ); ?></span></li>
 						<li><span class="sitecarry-imp-need-icon"><?php Icons::render( 'key', 16, 2.2 ); ?></span><span><strong><?php esc_html_e( 'The key', 'sitecarry' ); ?></strong><em><?php esc_html_e( 'the restore passphrase, carry-xxxx-xxxx-xxxx', 'sitecarry' ); ?></em></span><span class="sitecarry-pill is-accent"><?php esc_html_e( 'Required', 'sitecarry' ); ?></span></li>
 						<li><span class="sitecarry-imp-need-icon is-quiet"><?php Icons::render( 'file', 16, 2.2 ); ?></span><span><strong>installer.php</strong><em><?php esc_html_e( 'only for a server with no WordPress yet', 'sitecarry' ); ?></em></span><span class="sitecarry-pill"><?php esc_html_e( 'Not needed here', 'sitecarry' ); ?></span></li>
 					</ul>

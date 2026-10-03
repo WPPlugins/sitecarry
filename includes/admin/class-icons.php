@@ -19,6 +19,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Icons {
 
 	/**
+	 * Shapes of the brand mark inside a 256 x 256 viewBox.
+	 */
+	const BRAND = '<rect width="256" height="256" rx="56" fill="#16233a"></rect><path d="M128 40C150 56 176 62 202 64V122C202 168 172 200 128 218C84 200 54 168 54 122V64C80 62 106 56 128 40Z" fill="#f0b45a"></path><path d="M128 40C150 56 176 62 202 64V122C202 168 172 200 128 218Z" fill="#e0983a"></path><path d="M128 54.4C146.5 67.8 168.3 72.9 190.2 74.6V123.3C190.2 161.9 165 188.8 128 203.9C91 188.8 65.8 161.9 65.8 123.3V74.6C87.7 72.9 109.5 67.8 128 54.4Z" fill="none" stroke="#f5d29c" stroke-width="4" stroke-linejoin="round"></path><path d="M128 88V148M104 128L128 152L152 128M98 176H158" fill="none" stroke="#16233a" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"></path>';
+
+	/**
 	 * Icon name => the shapes inside a 24 x 24 viewBox.
 	 */
 	const SHAPES = array(
@@ -64,6 +69,24 @@ final class Icons {
 			(int) $size,
 			(string) (float) $stroke,
 			$shapes
+		);
+	}
+
+	/**
+	 * The Sitecarry mark: navy tile, amber shield, download arrow. Fixed colours, so it
+	 * looks the same on every screen.
+	 *
+	 * @param int $size Width and height in pixels.
+	 * @return void
+	 */
+	public static function brand( $size = 30 ) {
+		echo wp_kses(
+			sprintf(
+				'<svg width="%1$d" height="%1$d" viewBox="0 0 256 256" aria-hidden="true" focusable="false">%2$s</svg>',
+				(int) $size,
+				self::BRAND
+			),
+			self::allowed()
 		);
 	}
 

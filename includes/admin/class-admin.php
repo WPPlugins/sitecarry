@@ -383,7 +383,7 @@ final class Admin {
 			self::CAPABILITY,
 			self::MENU_SLUG,
 			array( $this, 'render_backups' ),
-			'dashicons-archive',
+			'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZmlsbD0iI2E3YWFhZCIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNMTAgMS44IDE4IDQuNFY5LjJDMTggMTMuNiAxNC42IDE2LjQgMTAgMTguNCA1LjQgMTYuNCAyIDEzLjYgMiA5LjJWNC40Wk05IDQuOGgydjQuNmwxLjgtMS44IDEuNCAxLjRMMTAgMTMuMiA1LjggOWwxLjQtMS40TDkgOS40Wk02LjIgMTQuMmg3LjZ2MS41SDYuMloiLz48L3N2Zz4=',
 			81
 		);
 

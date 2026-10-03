@@ -33,7 +33,7 @@ foreach ( \Dotance\Sitecarry\Admin\Admin::addon_screens() as $addon_slug => $add
 ?>
 <header class="sitecarry-app">
 	<div class="sitecarry-brand">
-		<span class="sitecarry-brand-mark"><?php Icons::render( 'archive', 17, 2.2 ); ?></span>
+		<span class="sitecarry-brand-mark"><?php Icons::brand( 30 ); ?></span>
 		<span class="sitecarry-brand-name"><?php esc_html_e( 'Sitecarry', 'sitecarry' ); ?></span>
 		<span class="sitecarry-brand-version"><?php echo esc_html( SITECARRY_VERSION ); ?></span>
 	</div>

@@ -170,7 +170,7 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 		<?php if ( ! $packages ) : ?>
 
 			<section class="sitecarry-card sitecarry-first">
-				<div class="sitecarry-first-art" aria-hidden="true"><span class="a"></span><span class="b"></span><span class="c"><?php Icons::render( 'archive', 46, 1.8 ); ?></span></div>
+				<div class="sitecarry-first-art" aria-hidden="true"><span class="a"></span><span class="b"></span><span class="c"><?php Icons::brand( 112 ); ?></span></div>
 				<div class="sitecarry-first-body">
 					<span class="sitecarry-pill is-warn"><?php esc_html_e( 'No backup yet', 'sitecarry' ); ?></span>
 					<h2><?php esc_html_e( 'Take the first backup. It packages the whole site into one file.', 'sitecarry' ); ?></h2>
@@ -366,7 +366,7 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 					}
 					?>
 					<li class="sitecarry-package" data-id="<?php echo esc_attr( $package_id ); ?>">
-						<span class="sitecarry-package-icon"><?php Icons::render( 'archive', 21 ); ?></span>
+						<span class="sitecarry-package-icon"><?php Icons::brand( 44 ); ?></span>
 
 						<div class="sitecarry-package-body">
 							<div class="sitecarry-package-when">
