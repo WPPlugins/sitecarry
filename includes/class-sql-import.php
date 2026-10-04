@@ -60,8 +60,14 @@ final class Sql_Import {
 			);
 		}
 
-		if ( $cursor['offset'] > 0 ) {
-			fseek( $stream, (int) $cursor['offset'] );
+		if ( ! self::skip_to( $stream, (int) $cursor['offset'] ) ) {
+			fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			$zip->close();
+
+			return array(
+				'done'  => false,
+				'error' => __( 'Could not carry on reading the database export from where the last request stopped. Start the import again.', 'sitecarry' ),
+			);
 		}
 
 		// The export turns foreign key checks off in its first line. That is a
@@ -124,6 +130,48 @@ final class Sql_Import {
 			'done'  => $done,
 			'error' => $error,
 		);
+	}
+
+	/**
+	 * Gets a stream to the byte an earlier request stopped at.
+	 *
+	 * A stream out of a compressed zip entry is not always seekable: it depends on the
+	 * zip library the host was built with. Where it is not, fseek() fails, the read
+	 * silently starts at the top of the export again, and a database too big for one
+	 * request is imported from its first table over and over, never reaching the end,
+	 * at the host's full CPU limit. So the seek is checked, and when it did not happen
+	 * the bytes before the offset are read and thrown away instead.
+	 *
+	 * @param resource $stream An open stream positioned at the start.
+	 * @param int      $offset Byte to be at.
+	 * @return bool Whether the stream is now at the offset.
+	 */
+	public static function skip_to( $stream, $offset ) {
+		if ( $offset < 1 ) {
+			return true;
+		}
+
+		if ( 0 === @fseek( $stream, $offset ) && $offset === (int) ftell( $stream ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a stream that cannot seek says so by returning -1, which is checked.
+			return true;
+		}
+
+		$left = $offset - (int) ftell( $stream );
+
+		if ( $left < 0 ) {
+			return false;
+		}
+
+		while ( $left > 0 && ! feof( $stream ) ) {
+			$chunk = fread( $stream, min( 1048576, $left ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- discarding bytes of a stream that cannot seek.
+
+			if ( false === $chunk || '' === $chunk ) {
+				break;
+			}
+
+			$left -= strlen( $chunk );
+		}
+
+		return 0 === $left;
 	}
 
 	/**

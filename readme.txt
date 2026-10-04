@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.39.1
+Stable tag: 1.39.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -489,6 +489,9 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.39.2 =
+* Fixed: a restore rehearsal or a restore of a package with a large database never finished. The database export was read back from the zip at the point the last request stopped, and on hosts where a zip stream cannot seek the read quietly began again at the first table on every request, so the work repeated for ever and held the server at its CPU limit. The position is now checked, and where the stream cannot seek the bytes already done are skipped. Small databases, which finish in one request, were never affected.
 
 = 1.39.1 =
 * New Sitecarry icon: a shield with a download arrow, in the admin menu and on the plugin page.
