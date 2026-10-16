@@ -11,6 +11,7 @@ use Dotance\Sitecarry\Budget;
 use Dotance\Sitecarry\Chain;
 use Dotance\Sitecarry\Job;
 use Dotance\Sitecarry\Paths;
+use Dotance\Sitecarry\Settings;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -39,7 +40,9 @@ final class Step_Scan implements Step_Interface {
 	 * Directory prefixes never worth archiving. A trailing `*` matches any suffix.
 	 *
 	 * Most of these are other backup plugins: including them is what turns a 400MB
-	 * site into a 40GB package that then fails to build at all.
+	 * site into a 40GB package that then fails to build at all. The ones that can be
+	 * left in on purpose live in Settings::DEFAULT_EXCLUDES instead, where the person
+	 * can see and remove them.
 	 */
 	const EXCLUDE_PATHS = array(
 		// wp-config.php holds this site's authentication keys and salts, and its
@@ -54,11 +57,6 @@ final class Step_Scan implements Step_Interface {
 		'wp-content/uploads/cache',
 		'wp-content/et-cache',
 		'wp-content/wpvivid*',
-		'wp-content/ai1wm-backups',
-		'wp-content/updraft',
-		'wp-content/backups-dup-*',
-		'wp-content/backup*',
-		'wp-content/uploads/backup*',
 		'wp-content/uploads/wp-clone',
 		'wp-snapshots',
 	);
@@ -77,6 +75,17 @@ final class Step_Scan implements Step_Interface {
 		'error_log',
 		'.wp-cli',
 	);
+
+	/**
+	 * Whether a file is too big to put in a package. Pure.
+	 *
+	 * @param int $size  Bytes.
+	 * @param int $limit Limit in megabytes; 0 or less means no limit.
+	 * @return bool
+	 */
+	public static function too_large( $size, $limit ) {
+		return (int) $limit > 0 && (int) $size > (int) $limit * 1048576;
+	}
 
 	/**
 	 * Decides whether a path is excluded. Pure, so it is directly unit-testable.
@@ -216,6 +225,8 @@ final class Step_Scan implements Step_Interface {
 
 		list( $exclude_paths, $exclude_names ) = $this->exclusions( $job );
 
+		$max_file = (int) $job->option( 'max_file_mb', Settings::MAX_FILE_MB );
+
 		// Reloaded each tick rather than carried in job state: it can be tens of
 		// megabytes, and the state file is written on every save.
 		$previous = $this->parent_index( $job );
@@ -305,6 +316,13 @@ final class Step_Scan implements Step_Interface {
 
 				if ( false === $size || ! is_readable( $full ) ) {
 					$job->skip( 'unreadable-file', $child );
+					continue;
+				}
+
+				// Too big to write in one request: leaving it out and saying so beats a
+				// backup that stalls on it for ever.
+				if ( self::too_large( $size, $max_file ) ) {
+					$job->skip( 'too-large', $child, $size );
 					continue;
 				}
 

@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.39.2
+Stable tag: 1.40.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -489,6 +489,11 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.40.0 =
+* Changed: the folders other backup plugins keep their archives in (Duplicator, UpdraftPlus, All-in-One WP Migration, BackWPup and similar) are now listed under Settings → Exclude files, so you can see what is skipped and remove a line to include a folder. Sites that already had a list keep it and gain these lines once. Left in, one multi-gigabyte archive from another plugin could make a backup fail with "Lost contact with the server".
+* Changed: a single file larger than a set size (1,024 MB by default, 0 for no limit, in Settings) is left out of the backup instead of stalling it, and the package on the Backups screen says which files were left out. A big file that stops the job twice is left out and reported the same way, and progress is saved before and after each big file, so the files already written are not done again.
+* Fixed: the Google Drive folder id. Pasting the folder's address from Drive, or an id with a query on the end such as ?dmr=1, is reduced to the bare id, and something that cannot be an id is refused with a message next to the field. Before, the tail was kept and every upload answered "File not found".
 
 = 1.39.2 =
 * Fixed: a restore rehearsal or a restore of a package with a large database never finished. The database export was read back from the zip at the point the last request stopped, and on hosts where a zip stream cannot seek the read quietly began again at the first table on every request, so the work repeated for ever and held the server at its CPU limit. The position is now checked, and where the stream cannot seek the bytes already done are skipped. Small databases, which finish in one request, were never affected.

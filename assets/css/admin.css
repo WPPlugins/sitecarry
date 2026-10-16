@@ -1539,6 +1539,11 @@
 	line-height: 1.5;
 }
 
+.sitecarry-hint.is-bad {
+	color: var(--scy-bad);
+	font-weight: 600;
+}
+
 .sitecarry-row-control {
 	display: flex;
 	align-items: center;

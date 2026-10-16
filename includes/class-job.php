@@ -273,8 +273,9 @@ final class Job {
 	 *
 	 * @param string $reason What happened.
 	 * @param string $path   Which path it happened to.
+	 * @param int    $bytes  Size of the file, when that is part of the reason.
 	 */
-	public function skip( $reason, $path ) {
+	public function skip( $reason, $path, $bytes = 0 ) {
 		$scan = (array) $this->get( 'scan', array() );
 
 		if ( ! isset( $scan['skipped'] ) || ! is_array( $scan['skipped'] ) ) {
@@ -287,6 +288,10 @@ final class Job {
 				'reason' => $reason,
 				'path'   => $path,
 			);
+
+			if ( $bytes > 0 ) {
+				$scan['skipped'][ count( $scan['skipped'] ) - 1 ]['bytes'] = (int) $bytes;
+			}
 		}
 
 		$this->set( 'scan', $scan );

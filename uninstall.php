@@ -25,6 +25,7 @@ function sitecarry_uninstall_site() {
 	global $wpdb;
 
 	delete_option( 'sitecarry_settings' );
+	delete_option( 'sitecarry_excludes_seeded' );
 	delete_transient( 'sitecarry_loopback' );
 
 	// The restore's bookkeeping, and the lock 1.34.0 kept as an option.

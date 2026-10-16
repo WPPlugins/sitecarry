@@ -42,6 +42,16 @@ final class Step_Files implements Step_Interface {
 	const PREFIX = 'www/';
 
 	/**
+	 * A file this big is written under a checkpoint: where the job was is saved before
+	 * it starts and again once it is in, so a request killed in the middle of it
+	 * neither forgets the files already written nor repeats this one for ever.
+	 */
+	const BIG_FILE = 67108864;
+
+	/** Attempts at one big file before it is left out and reported. */
+	const MAX_TRIES = 2;
+
+	/**
 	 * {@inheritDoc}
 	 */
 	public function run( Job $job, Budget $budget ) {
@@ -106,8 +116,38 @@ final class Step_Files implements Step_Interface {
 					// cron cleanup). That is normal on a live site and must not fail
 					// the backup.
 					if ( is_file( $full ) && is_readable( $full ) ) {
+						$size = (int) filesize( $full );
+						$big  = $size >= self::BIG_FILE;
+
+						if ( $big ) {
+							$tries = isset( $files['trying']['path'] ) && $files['trying']['path'] === $relative ? (int) $files['trying']['count'] + 1 : 1;
+
+							// The same file has now been started more often than a request
+							// can be expected to be killed by chance. Leave it out and say
+							// so, rather than abandon the whole backup over it.
+							if ( $tries > self::MAX_TRIES ) {
+								$job->skip( 'failed-repeatedly', $relative, $size );
+								unset( $files['trying'] );
+								$offset = $position;
+								$this->checkpoint( $job, $files, $offset, $added, $zip );
+								continue;
+							}
+
+							$files['trying'] = array(
+								'path'  => $relative,
+								'count' => $tries,
+							);
+							$this->checkpoint( $job, $files, $offset, $added, $zip );
+						}
+
 						$zip->add_file( self::PREFIX . $relative, $full, $level, $keepalive );
 						++$added;
+
+						if ( $big ) {
+							unset( $files['trying'] );
+							$offset = $position;
+							$this->checkpoint( $job, $files, $offset, $added, $zip );
+						}
 					} else {
 						$job->skip( 'vanished', $relative );
 					}
@@ -129,6 +169,24 @@ final class Step_Files implements Step_Interface {
 		}
 
 		return $done;
+	}
+
+	/**
+	 * Saves how far the file step has got, between files.
+	 *
+	 * @param Job   $job    Job being run.
+	 * @param array $files  The step's state.
+	 * @param int   $offset Where the file list has been read to.
+	 * @param int   $added  Files written so far.
+	 * @param Zip   $zip    The archive being written.
+	 */
+	private function checkpoint( Job $job, array &$files, $offset, $added, Zip $zip ) {
+		$files['offset'] = $offset;
+		$files['added']  = $added;
+		$files['zip']    = $zip->state();
+
+		$job->set( 'files', $files );
+		$job->save();
 	}
 
 	/**

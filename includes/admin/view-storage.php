@@ -368,7 +368,10 @@ $date_format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
 
 					<label class="sitecarry-field"><span><?php esc_html_e( 'Folder id', 'sitecarry' ); ?></span>
 						<input type="text" name="drive_folder" id="scy-drive-folder" value="<?php echo esc_attr( (string) $settings['drive_folder'] ); ?>">
-						<span class="sitecarry-hint"><?php esc_html_e( 'Optional. Open the folder in Drive and copy everything after /folders/ in its address. Leave empty to upload to the root.', 'sitecarry' ); ?></span></label>
+						<?php if ( isset( $_GET['sitecarry-folder'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only decides whether a message is shown. ?>
+							<span class="sitecarry-hint is-bad" role="alert"><?php esc_html_e( 'That is not a Drive folder id, so the folder was not changed. Paste the folder’s address from Drive, or just its id (letters, numbers, - and _).', 'sitecarry' ); ?></span>
+						<?php endif; ?>
+						<span class="sitecarry-hint"><?php esc_html_e( 'Optional. Open the folder in Drive and paste its address, or just the id after /folders/. Anything after the id, such as ?dmr=1, is dropped. Leave empty to upload to the root.', 'sitecarry' ); ?></span></label>
 
 					<p class="sitecarry-hint">
 						<?php esc_html_e( 'Sitecarry asks for the narrowest scope Google offers: it can only ever see files it created itself, never the rest of your Drive.', 'sitecarry' ); ?>

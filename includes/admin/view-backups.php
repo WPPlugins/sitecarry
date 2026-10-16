@@ -355,6 +355,17 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 						$size
 					);
 
+					// Files the backup could not hold: too big for one request, or one that
+					// kept stopping the job. Said on the card, because a backup that is
+					// quietly missing a file is worse than one that says so.
+					$left_out = array();
+
+					foreach ( (array) ( isset( $manifest['files']['skipped'] ) ? $manifest['files']['skipped'] : array() ) as $skipped ) {
+						if ( isset( $skipped['reason'], $skipped['path'] ) && in_array( $skipped['reason'], array( 'too-large', 'failed-repeatedly' ), true ) ) {
+							$left_out[] = $skipped['path'] . ( ! empty( $skipped['bytes'] ) ? ' (' . Plugin::format_bytes( (int) $skipped['bytes'] ) . ')' : '' );
+						}
+					}
+
 					$warnings = array();
 
 					if ( $rehearsal && ! empty( $rehearsal['passed'] ) ) {
@@ -391,6 +402,19 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 								&middot; <b><?php echo esc_html( $size ); ?></b>
 								&middot; <?php echo esc_html( isset( $manifest['site']['home_url'] ) ? $manifest['site']['home_url'] : '' ); ?>
 							</div>
+
+							<?php if ( $left_out ) : ?>
+								<p class="sitecarry-hint is-bad">
+									<?php
+									printf(
+										/* translators: 1: number of files, 2: the first few file names with their sizes. */
+										esc_html( _n( '%1$d file is not in this backup, because it was too large to write: %2$s. Change the limit in Settings, or back that file up some other way.', '%1$d files are not in this backup, because they were too large to write: %2$s. Change the limit in Settings, or back them up some other way.', count( $left_out ), 'sitecarry' ) ),
+										(int) count( $left_out ),
+										esc_html( implode( ', ', array_slice( $left_out, 0, 3 ) ) . ( count( $left_out ) > 3 ? ', …' : '' ) )
+									);
+									?>
+								</p>
+							<?php endif; ?>
 
 							<div class="sitecarry-package-tags">
 								<?php if ( $rehearsal ) : ?>

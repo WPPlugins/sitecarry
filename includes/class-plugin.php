@@ -33,6 +33,8 @@ final class Plugin {
 
 		// Always loaded: cron and the loopback runner are not admin requests, and a
 		// background backup has to keep going with nobody logged in.
+		Settings::seed_excludes();
+
 		new Background();
 		new Schedule();
 		new Rehearsal_Schedule();
@@ -110,6 +112,7 @@ final class Plugin {
 		$defaults = array(
 			'all_tables'      => (bool) Settings::get( 'all_tables' ),
 			'skip_transients' => (bool) Settings::get( 'skip_transients' ),
+			'max_file_mb'     => (int) Settings::get( 'max_file_mb' ),
 			'exclude'         => (array) Settings::get( 'exclude' ), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- Not a query argument: this is the list of file paths the backup skips. The plugin never calls get_posts().
 			// Resolved to a deflate level here, so the job carries a number and the
 			// archive writer never has to know about settings.

@@ -19,6 +19,32 @@ final class Settings {
 
 	const OPTION = 'sitecarry_settings';
 
+	/** Set once the default exclusions below have been added to an existing install's list. */
+	const EXCLUDES_SEEDED = 'sitecarry_excludes_seeded';
+
+	/**
+	 * Folders other backup plugins keep their archives in, skipped by default.
+	 *
+	 * Left in, a single Duplicator or UpdraftPlus archive of a few gigabytes is read,
+	 * compressed and written into this package, and the backup fails or never ends
+	 * (rotorwaypoint.com, 2026-10: two 3.4 GB Duplicator archives). They are shown in
+	 * Settings, as lines the person can remove, rather than hidden in the code.
+	 */
+	const DEFAULT_EXCLUDES = array(
+		'wp-content/duplicator-backups',
+		'wp-content/backups-dup-pro',
+		'wp-content/backups-dup-lite',
+		'wp-content/updraft',
+		'wp-content/ai1wm-backups',
+		'wp-content/backup-db',
+		'wp-content/backup*',
+		'wp-content/uploads/backup*',
+		'wp-content/uploads/backwpup-*',
+	);
+
+	/** Files above this many megabytes are left out of a backup unless the setting is 0. */
+	const MAX_FILE_MB = 1024;
+
 	/**
 	 * Compression choices, and the deflate level each one means.
 	 *
@@ -41,7 +67,7 @@ final class Settings {
 	 * unchecked box is indistinguishable from a field that was never on the page.
 	 */
 	const SECTIONS = array(
-		'general' => array( 'frequency', 'hour', 'day', 'incremental', 'full_every', 'retain', 'all_tables', 'skip_transients', 'exclude', 'compression', 'rehearse' ),
+		'general' => array( 'frequency', 'hour', 'day', 'incremental', 'full_every', 'retain', 'all_tables', 'skip_transients', 'exclude', 'max_file_mb', 'compression', 'rehearse' ),
 		'storage' => array(
 			'destination',
 			's3_bucket',
@@ -79,7 +105,10 @@ final class Settings {
 			'retain'          => 5,
 			'all_tables'      => false,
 			'skip_transients' => true,
-			'exclude'         => array(), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- Not a query argument: this is the list of file paths the backup skips. The plugin never calls get_posts().
+			'exclude'         => self::DEFAULT_EXCLUDES, // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- Not a query argument: this is the list of file paths the backup skips. The plugin never calls get_posts().
+			// A file this big is not read into the package. One that large is more than a
+			// request can write, so it stalled the backup rather than being backed up.
+			'max_file_mb'     => self::MAX_FILE_MB,
 			// Files that are already compressed are always stored regardless, so
 			// "normal" costs far less on a real site than it sounds.
 			'compression'     => 'normal',
@@ -261,6 +290,7 @@ final class Settings {
 			'all_tables'      => ! empty( $raw['all_tables'] ),
 			'skip_transients' => ! empty( $raw['skip_transients'] ),
 			'exclude'         => array_values( array_unique( $exclude ) ), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- Not a query argument: this is the list of file paths the backup skips. The plugin never calls get_posts().
+			'max_file_mb'     => max( 0, min( 1048576, isset( $raw['max_file_mb'] ) ? (int) $raw['max_file_mb'] : $defaults['max_file_mb'] ) ),
 			'compression'     => isset( $raw['compression'] ) && isset( self::COMPRESSION[ $raw['compression'] ] )
 				? (string) $raw['compression']
 				: $defaults['compression'],
@@ -292,12 +322,65 @@ final class Settings {
 			// Never rendered and never submitted: it arrives from the OAuth
 			// redirect, so a settings save must always leave it exactly as it is.
 			'drive_refresh_token' => (string) $existing['drive_refresh_token'],
-			'drive_folder'        => isset( $raw['drive_folder'] ) ? trim( (string) $raw['drive_folder'] ) : '',
+			// An address or an id with a query on the end is reduced to the bare id; one
+			// that is not an id at all keeps what was stored, and the screen says so.
+			'drive_folder'        => isset( $raw['drive_folder'] ) ? ( self::drive_folder( (string) $raw['drive_folder'] ) ?? (string) $existing['drive_folder'] ) : '',
 			'notify'          => in_array( $notify, Notifier::MODES, true ) ? $notify : $defaults['notify'],
 			'notify_email'    => self::email( isset( $raw['notify_email'] ) ? (string) $raw['notify_email'] : '' ),
 			'notify_webhook'  => self::webhook( isset( $raw['notify_webhook'] ) ? (string) $raw['notify_webhook'] : '' ),
 			'notify_passphrase' => ! empty( $raw['notify_passphrase'] ),
 		);
+	}
+
+	/**
+	 * Reduces whatever was pasted into the Drive folder field to the bare folder id.
+	 *
+	 * Drive's address bar gives `https://drive.google.com/drive/folders/ID?dmr=1&ec=…`,
+	 * and the id alone is what the API wants: with the tail left on, every upload
+	 * answered "File not found" (yuzaar.com, 2026-10).
+	 *
+	 * @param string $value What was pasted: an address, an id, or an id with a query.
+	 * @return string|null The id, an empty string when the field was empty, or null
+	 *                     when what was pasted cannot be a folder id.
+	 */
+	public static function drive_folder( $value ) {
+		$value = trim( (string) $value );
+
+		if ( '' === $value ) {
+			return '';
+		}
+
+		if ( preg_match( '#/folders/([A-Za-z0-9_-]+)#', $value, $m ) || preg_match( '#[?&]id=([A-Za-z0-9_-]+)#', $value, $m ) ) {
+			$value = $m[1];
+		} else {
+			$parts = preg_split( '#[?&\#/]#', $value );
+			$value = trim( (string) $parts[0] );
+		}
+
+		return preg_match( '/^[A-Za-z0-9_-]{10,}$/', $value ) ? $value : null;
+	}
+
+	/**
+	 * Adds the default exclusions to an install that saved its settings before they
+	 * existed, once.
+	 *
+	 * A settings array saved with an empty list would otherwise never see the new
+	 * default, because stored values are laid over the defaults. Whatever the person
+	 * had already listed is kept, and a line they remove afterwards stays removed.
+	 */
+	public static function seed_excludes() {
+		if ( get_option( self::EXCLUDES_SEEDED ) ) {
+			return;
+		}
+
+		$stored = get_option( self::OPTION, null );
+
+		if ( is_array( $stored ) && array_key_exists( 'exclude', $stored ) ) {
+			$stored['exclude'] = array_values( array_unique( array_merge( (array) $stored['exclude'], self::DEFAULT_EXCLUDES ) ) );
+			update_option( self::OPTION, $stored );
+		}
+
+		update_option( self::EXCLUDES_SEEDED, '1' );
 	}
 
 	/**

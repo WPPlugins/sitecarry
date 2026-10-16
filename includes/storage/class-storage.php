@@ -149,7 +149,7 @@ final class Storage {
 					'client_id'     => (string) $settings['drive_client_id'],
 					'client_secret' => defined( 'SITECARRY_DRIVE_SECRET' ) ? SITECARRY_DRIVE_SECRET : (string) $settings['drive_client_secret'],
 					'refresh_token' => (string) $settings['drive_refresh_token'],
-					'folder'        => (string) $settings['drive_folder'],
+					'folder'        => (string) Settings::drive_folder( (string) $settings['drive_folder'] ),
 				);
 
 			default:

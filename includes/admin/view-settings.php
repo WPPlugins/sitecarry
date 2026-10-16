@@ -216,7 +216,12 @@ $rehearse_time = date_i18n(
 						<span><?php esc_html_e( 'Exclude files', 'sitecarry' ); ?></span>
 						<textarea name="exclude" id="scy-exclude" rows="4"
 							placeholder="wp-content/uploads/large-videos"><?php echo esc_textarea( implode( "\n", (array) $settings['exclude'] ) ); ?></textarea>
-						<span class="sitecarry-hint"><?php esc_html_e( 'One path per line, relative to the WordPress folder. Caches, .git, node_modules and other backup plugins are already skipped.', 'sitecarry' ); ?></span>
+						<span class="sitecarry-hint"><?php esc_html_e( 'One path per line, relative to the WordPress folder; a * at the end matches any ending. The folders other backup plugins keep their archives in are listed here so you can see them: delete a line to back that folder up. Caches, .git and node_modules are always skipped.', 'sitecarry' ); ?></span>
+					</label>
+					<label class="sitecarry-field">
+						<span><?php esc_html_e( 'Leave out files larger than (MB)', 'sitecarry' ); ?></span>
+						<input type="number" name="max_file_mb" id="scy-max-file" min="0" step="1" value="<?php echo esc_attr( (string) (int) $settings['max_file_mb'] ); ?>">
+						<span class="sitecarry-hint"><?php esc_html_e( 'A single file this size or more is not put in the package, and the package says which ones were left out. One file that large is more than a server can write in one go, and a backup stalls on it. 0 puts every file in.', 'sitecarry' ); ?></span>
 					</label>
 				</section>
 

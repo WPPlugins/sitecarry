@@ -316,7 +316,15 @@ final class Admin {
 			Schedule::apply_retention();
 		}
 
-		wp_safe_redirect( add_query_arg( 'sitecarry-saved', '1', admin_url( 'admin.php?page=' . $page ) ) );
+		$args = array( 'sitecarry-saved' => '1' );
+
+		// What was pasted into the folder field was neither an id nor an address with
+		// one in it: the stored folder was kept, and the screen says so beside the field.
+		if ( 'storage' === $section && isset( $submitted['drive_folder'] ) && null === Settings::drive_folder( $submitted['drive_folder'] ) ) {
+			$args['sitecarry-folder'] = 'bad';
+		}
+
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php?page=' . $page ) ) );
 		exit;
 	}
 
