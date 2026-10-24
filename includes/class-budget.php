@@ -40,6 +40,33 @@ final class Budget {
 	 */
 	private $memory_ceiling;
 
+	/** Seconds between two calls of the pulse. */
+	const PULSE_EVERY = 5.0;
+
+	/**
+	 * Called now and then while the budget is being checked.
+	 *
+	 * @var callable|null
+	 */
+	private $pulse = null;
+
+	/**
+	 * When the pulse was last called.
+	 *
+	 * @var float
+	 */
+	private $pulsed = 0.0;
+
+	/**
+	 * Sets what is called every few seconds while work is going on.
+	 *
+	 * @param callable $pulse Called with no arguments.
+	 */
+	public function set_pulse( callable $pulse ) {
+		$this->pulse  = $pulse;
+		$this->pulsed = microtime( true );
+	}
+
 	/**
 	 * @param float $seconds        How long this budget lasts.
 	 * @param int   $memory_ceiling Absolute byte ceiling, or 0 for no memory check.
@@ -125,7 +152,17 @@ final class Budget {
 	 * @return bool True once the caller must stop and save state.
 	 */
 	public function expired() {
-		if ( microtime( true ) >= $this->deadline ) {
+		$now = microtime( true );
+
+		// Asked between every piece of work, so it doubles as the sign of life a
+		// running tick gives: without it a lock looks the same whether its tick is
+		// busy or was killed.
+		if ( null !== $this->pulse && $now - $this->pulsed >= self::PULSE_EVERY ) {
+			$this->pulsed = $now;
+			call_user_func( $this->pulse );
+		}
+
+		if ( $now >= $this->deadline ) {
 			return true;
 		}
 

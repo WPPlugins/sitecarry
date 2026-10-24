@@ -53,6 +53,17 @@ final class Background {
 	const LOCK_TTL = 300;
 
 	/**
+	 * A lock this old, on a job whose heartbeat is this old too, belongs to a tick
+	 * that died.
+	 *
+	 * A live tick refreshes its lock every few seconds (Budget's pulse between pieces
+	 * of work, the file step's keepalive inside a big file), so it never looks like
+	 * this. Waiting the full LOCK_TTL instead left a job standing still for five
+	 * minutes after every killed request.
+	 */
+	const DEAD_AFTER = 120;
+
+	/**
 	 * Registers hooks. Loaded on every request, not just admin, because cron and
 	 * the loopback endpoint are neither.
 	 */
@@ -156,6 +167,10 @@ final class Background {
 	 * @param Job $job Job to advance.
 	 */
 	public static function kick( Job $job ) {
+		// On LiteSpeed the tick this starts is killed as soon as this side lets go,
+		// unless .htaccess says otherwise. Written once, before the first kick.
+		Litespeed::ensure();
+
 		// Everything goes in the query string, never the body.
 		//
 		// A non-blocking request is abandoned almost as soon as it is made, and the
@@ -258,6 +273,10 @@ final class Background {
 	 * Restarts jobs whose loopback chain died.
 	 */
 	public function watchdog() {
+		// A job that ended without announcing it (a stop, a crash) still leaves the
+		// LiteSpeed rule to be taken out. Does nothing while anything is running.
+		Litespeed::clear();
+
 		foreach ( Paths::list_running_job_ids() as $id ) {
 			$job = Job::load( $id );
 
@@ -330,7 +349,26 @@ final class Background {
 	public static function acquire( $id ) {
 		$lock = Paths::job_file( $id, 'lock' );
 
-		return ! is_wp_error( $lock ) && self::take_lock( $lock );
+		if ( is_wp_error( $lock ) ) {
+			return false;
+		}
+
+		$job = Job::load( $id );
+
+		return self::take_lock( $lock, self::lock_ttl( is_wp_error( $job ) ? 0 : (int) $job->get( 'heartbeat', 0 ) ) );
+	}
+
+	/**
+	 * How old a job's lock may be before it is taken over. Pure.
+	 *
+	 * @param int      $heartbeat When the job last reported in.
+	 * @param int|null $now       Current time, for tests.
+	 * @return int Seconds.
+	 */
+	public static function lock_ttl( $heartbeat, $now = null ) {
+		$now = null === $now ? time() : (int) $now;
+
+		return (int) $heartbeat > 0 && $now - (int) $heartbeat >= self::DEAD_AFTER ? self::DEAD_AFTER : self::LOCK_TTL;
 	}
 
 	/**

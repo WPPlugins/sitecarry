@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.40.0
+Stable tag: 1.40.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -489,6 +489,10 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.40.1 =
+* Fixed: on LiteSpeed servers a backup running in the background stopped about a second into each step, moved only while a browser tab was open, and was abandoned after five restarts. LiteSpeed stops PHP when the request that started it lets go, and that is how a background step starts. While a job runs, Sitecarry now adds LiteSpeed's noabort rule to .htaccess inside an IfModule LiteSpeed block, and takes it out again when the job ends. Other servers are not touched. If .htaccess cannot be written, the Backups screen says so.
+* Fixed: a step that was killed held the job still for five minutes before the next one could start. A running step now refreshes its lock every few seconds, so a lock that has gone quiet, on a job that has not reported in for two minutes, is taken over after two minutes.
 
 = 1.40.0 =
 * Changed: the folders other backup plugins keep their archives in (Duplicator, UpdraftPlus, All-in-One WP Migration, BackWPup and similar) are now listed under Settings → Exclude files, so you can see what is skipped and remove a line to include a folder. Sites that already had a list keep it and gain these lines once. Left in, one multi-gigabyte archive from another plugin could make a backup fail with "Lost contact with the server".

@@ -7,6 +7,7 @@
 
 namespace Dotance\Sitecarry\Steps;
 
+use Dotance\Sitecarry\Background;
 use Dotance\Sitecarry\Budget;
 use Dotance\Sitecarry\Job;
 use Dotance\Sitecarry\Paths;
@@ -72,7 +73,21 @@ final class Step_Finalize implements Step_Interface {
 		if ( is_readable( $sql ) ) {
 			// Always deflated: a SQL dump is highly compressible, and it is usually
 			// the one part of a package where compression clearly pays.
-			$zip->add_file( 'database.sql', $sql, 6 );
+			// A big dump can take longer to deflate than a dead tick is given, so the
+			// run lock is kept fresh while it is written.
+			$id   = $job->id();
+			$last = microtime( true );
+			$zip->add_file(
+				'database.sql',
+				$sql,
+				6,
+				static function () use ( $id, &$last ) {
+					if ( microtime( true ) - $last >= 5.0 ) {
+						$last = microtime( true );
+						Background::touch_lock( $id );
+					}
+				}
+			);
 		}
 
 		$zip->add_string( 'manifest.json', $json );

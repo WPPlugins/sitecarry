@@ -26,6 +26,24 @@ function sitecarry_uninstall_site() {
 
 	delete_option( 'sitecarry_settings' );
 	delete_option( 'sitecarry_excludes_seeded' );
+	delete_option( 'sitecarry_litespeed_rule' );
+	delete_option( 'sitecarry_litespeed_problem' );
+
+	// The LiteSpeed rule Sitecarry puts in .htaccess while a backup runs. Emptied
+	// the same way it was written; a site that never had it is left alone.
+	if ( ! function_exists( 'insert_with_markers' ) ) {
+		require_once ABSPATH . 'wp-admin/includes/misc.php';
+	}
+
+	if ( ! function_exists( 'get_home_path' ) ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+	}
+
+	$htaccess = get_home_path() . '.htaccess';
+
+	if ( file_exists( $htaccess ) && wp_is_writable( $htaccess ) && false !== strpos( (string) file_get_contents( $htaccess ), '# BEGIN Sitecarry LiteSpeed' ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file.
+		insert_with_markers( $htaccess, 'Sitecarry LiteSpeed', array() );
+	}
 	delete_transient( 'sitecarry_loopback' );
 
 	// The restore's bookkeeping, and the lock 1.34.0 kept as an option.

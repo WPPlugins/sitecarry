@@ -35,6 +35,10 @@ final class Plugin {
 		// background backup has to keep going with nobody logged in.
 		Settings::seed_excludes();
 
+		// The LiteSpeed rule comes out of .htaccess once the last job has ended.
+		add_action( 'sitecarry_job_done', array( Litespeed::class, 'clear' ), 20 );
+		add_action( 'sitecarry_job_failed', array( Litespeed::class, 'clear' ), 20 );
+
 		new Background();
 		new Schedule();
 		new Rehearsal_Schedule();

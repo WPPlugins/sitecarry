@@ -126,6 +126,10 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 			<div class="sitecarry-callout is-warn"><?php Icons::render( 'alert', 19, 2.2 ); ?><span><?php echo esc_html( $database_problem ); ?></span></div>
 		<?php endif; ?>
 
+		<?php if ( \Dotance\Sitecarry\Litespeed::has_problem() ) : ?>
+			<div class="sitecarry-callout is-warn"><?php Icons::render( 'alert', 19, 2.2 ); ?><span><?php esc_html_e( 'This server runs LiteSpeed, which stops a backup working in the background unless .htaccess allows it, and Sitecarry could not write to .htaccess. Keep this tab open while a backup runs, or add the line RewriteRule .* - [E=noabort:1] near the top of .htaccess.', 'sitecarry' ); ?></span></div>
+		<?php endif; ?>
+
 		<?php
 		// The whole progress block only exists while a backup is running, so the
 		// stop button appears exactly when it could be wanted and never otherwise.

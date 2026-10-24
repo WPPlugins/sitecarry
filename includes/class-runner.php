@@ -48,6 +48,15 @@ final class Runner {
 	public function tick( Job $job, Budget $budget = null ) {
 		$budget = $budget ? $budget : Budget::from_environment();
 		$steps  = self::steps();
+		$id     = $job->id();
+
+		// Keeps the run lock fresh while this tick works, so a lock that has gone
+		// quiet really does belong to a request that died.
+		$budget->set_pulse(
+			static function () use ( $id ) {
+				Background::touch_lock( $id );
+			}
+		);
 
 		if ( 'running' !== $job->get( 'status' ) ) {
 			return $this->progress( $job );
