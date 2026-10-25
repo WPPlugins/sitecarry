@@ -782,7 +782,7 @@
 	z-index: 20;
 	display: flex;
 	flex-direction: column;
-	min-width: 190px;
+	min-width: 230px;
 	padding: 6px;
 	border: 1px solid var(--scy-line);
 	border-radius: 12px;
@@ -2793,4 +2793,87 @@
 
 .sitecarry-imp-stopped .sitecarry-btn {
 	flex-shrink: 0;
+}
+
+/* ---------- Where a manual backup goes ---------- */
+
+.sitecarry-dest-dialog {
+	width: min(540px, calc(100vw - 32px));
+}
+
+.sitecarry-dest-options {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.sitecarry-dest-option {
+	display: flex;
+	align-items: flex-start;
+	gap: 14px;
+	padding: 16px;
+	border: 1px solid var(--scy-field);
+	border-radius: 12px;
+	cursor: pointer;
+}
+
+.sitecarry-dest-option:has(input:checked) {
+	border: 2px solid var(--scy-accent);
+	padding: 15px;
+	background: #f2faf8;
+}
+
+.sitecarry-dest-option input[type="radio"] {
+	width: 18px;
+	height: 18px;
+	margin: 3px 0 0;
+	accent-color: var(--scy-accent);
+}
+
+.sitecarry-dest-option input[type="radio"]:focus-visible {
+	outline: 2px solid var(--scy-accent);
+	outline-offset: 2px;
+}
+
+.sitecarry-dest-text {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.sitecarry-dest-text strong {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 15px;
+}
+
+.sitecarry-dest-text strong svg {
+	color: var(--scy-accent);
+}
+
+.sitecarry-dest-text > span {
+	color: var(--scy-mute);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.sitecarry-dest-usual {
+	padding: 3px 8px;
+	border-radius: 999px;
+	background: var(--scy-accent-tint);
+	color: var(--scy-accent-dark);
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+.sitecarry-more-menu .sitecarry-send {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--scy-accent-dark);
+	white-space: nowrap;
 }

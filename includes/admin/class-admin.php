@@ -75,6 +75,7 @@ final class Admin {
 		add_action( 'sitecarry_admin_header', array( $this, 'render_header' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue' ) );
 		add_action( 'wp_ajax_sitecarry_start', array( $this, 'ajax_start' ) );
+		add_action( 'wp_ajax_sitecarry_send', array( $this, 'ajax_send' ) );
 		add_action( 'wp_ajax_sitecarry_tick', array( $this, 'ajax_tick' ) );
 		add_action( 'wp_ajax_sitecarry_status', array( $this, 'ajax_status' ) );
 		add_action( 'wp_ajax_sitecarry_delete', array( $this, 'ajax_delete' ) );
@@ -487,6 +488,8 @@ final class Admin {
 					'failedClean' => __( 'The restore stopped before anything on the site was replaced, so the site is exactly as it was.', 'sitecarry' ),
 					/* translators: %s: when the backup was taken. */
 					'pullTitle' => __( 'Migration link for %s', 'sitecarry' ),
+					/* translators: 1: storage name, 2: percent done. */
+					'sending'   => __( 'Sending to %1$s… %2$s%% — keep this page open.', 'sitecarry' ),
 					'copied'    => __( 'Copied', 'sitecarry' ),
 					'copy'      => __( 'Copy', 'sitecarry' ),
 					'of'        => __( 'of', 'sitecarry' ),
@@ -666,7 +669,16 @@ The backups themselves are not touched — only the record of what has happened.
 		// Where the site can call itself, the loopback chain does the work and the
 		// browser only watches — so closing the tab no longer stops the backup.
 		$background = Background::loopback_available();
-		$job        = Job::create( Plugin::default_options(), $background );
+		$options    = Plugin::default_options();
+
+		// "This server only", picked in the dialog for this one backup. Scheduled
+		// backups never pass it, so they always follow the Storage settings.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		if ( ! empty( $_POST['local_only'] ) && Storage::enabled() ) {
+			$options['local_only'] = true;
+		}
+
+		$job = Job::create( $options, $background );
 
 		if ( is_wp_error( $job ) ) {
 			wp_send_json_error( array( 'message' => $job->get_error_message() ) );
@@ -680,6 +692,77 @@ The backups themselves are not touched — only the record of what has happened.
 			array(
 				'id'         => $job->id(),
 				'background' => $background,
+			)
+		);
+	}
+
+	/**
+	 * Sends a package that was kept on this server to storage, one slice per request.
+	 *
+	 * The package's own job state carries the upload's progress, so a send that is
+	 * interrupted carries on where it stopped. The tab drives it, as a restore is
+	 * driven, and the package is never rebuilt.
+	 */
+	public function ajax_send() {
+		$this->guard();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
+		$id    = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$fresh = ! empty( $_POST['restart'] );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		if ( ! Storage::enabled() ) {
+			wp_send_json_error( array( 'message' => __( 'No storage is set up. Choose one under Storage first.', 'sitecarry' ) ) );
+		}
+
+		$manifest = isset( Chain::manifests()[ $id ] ) ? Chain::manifests()[ $id ] : null;
+		$archive  = Paths::job_file( $id, 'archive.zip' );
+		$job      = Job::load( $id );
+
+		if ( ! $manifest || is_wp_error( $job ) || is_wp_error( $archive ) || ! is_readable( $archive ) ) {
+			wp_send_json_error( array( 'message' => __( 'That package is not on this server.', 'sitecarry' ) ) );
+		}
+
+		if ( ! empty( $manifest['remote']['key'] ) ) {
+			wp_send_json_success( array( 'done' => true, 'percent' => 100 ) );
+		}
+
+		if ( ! Background::acquire( $id ) ) {
+			wp_send_json_error( array( 'message' => __( 'This package is busy. Try again in a minute.', 'sitecarry' ) ) );
+		}
+
+		try {
+			if ( $fresh ) {
+				$job->set( 'upload', array() );
+			}
+
+			// The package was kept on this server on purpose; sending it now is the
+			// change of mind, so the upload step must not skip it.
+			$options = (array) $job->get( 'options', array() );
+			unset( $options['local_only'] );
+			$job->set( 'options', $options );
+
+			$step = new \Dotance\Sitecarry\Steps\Step_Upload();
+			$done = $step->run( $job, \Dotance\Sitecarry\Budget::from_environment() );
+
+			$job->save();
+		} catch ( \Throwable $e ) {
+			$job->save();
+			Background::release( $id );
+
+			wp_send_json_error( array( 'message' => $e->getMessage() ) );
+		}
+
+		Background::release( $id );
+
+		if ( $done ) {
+			History::record( 'sent', $id, true, Storage::client()->label() );
+		}
+
+		wp_send_json_success(
+			array(
+				'done'    => (bool) $done,
+				'percent' => $done ? 100 : $step->percent( $job ),
 			)
 		);
 	}

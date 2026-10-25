@@ -40,6 +40,12 @@ final class Step_Upload implements Step_Interface {
 	 * {@inheritDoc}
 	 */
 	public function run( Job $job, Budget $budget ) {
+		// Chosen when this one backup was started: keep it on this server only. It
+		// can still be sent later from the package's menu.
+		if ( $job->option( 'local_only' ) ) {
+			return true;
+		}
+
 		$archive = Paths::job_file( $job->id(), 'archive.zip' );
 
 		if ( is_wp_error( $archive ) || ! is_readable( $archive ) ) {

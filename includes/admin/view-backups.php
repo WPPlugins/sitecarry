@@ -20,6 +20,7 @@ use Dotance\Sitecarry\Paths;
 use Dotance\Sitecarry\Plugin;
 use Dotance\Sitecarry\Protection;
 use Dotance\Sitecarry\Review;
+use Dotance\Sitecarry\Storage\Storage;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -293,6 +294,11 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 				</dl>
 			</section>
 
+			<?php
+			// Where a package goes besides this server, when storage is set up: the name
+			// the dialog and the "Send to" menu item use.
+			$send_to = Storage::enabled() ? (string) Storage::client()->label() : '';
+			?>
 			<div class="sitecarry-layout">
 			<section class="sitecarry-card sitecarry-packages-card">
 				<header class="sitecarry-card-head">
@@ -444,6 +450,9 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 									<?php endif; ?>
 								<?php else : ?>
 									<span class="sitecarry-tag is-warn"><?php Icons::render( 'server', 12, 2.4 ); ?><?php esc_html_e( 'This server only', 'sitecarry' ); ?></span>
+									<?php if ( ! empty( $manifest['options']['local_only'] ) ) : ?>
+										<span class="sitecarry-tag"><?php esc_html_e( 'Not sent: chosen when it was made', 'sitecarry' ); ?></span>
+									<?php endif; ?>
 								<?php endif; ?>
 
 								<?php if ( $secret ) : ?>
@@ -496,6 +505,15 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 										<?php Icons::render( 'more', 18 ); ?>
 									</summary>
 									<div class="sitecarry-more-menu">
+										<?php if ( $on_server && '' !== $send_to && empty( $manifest['remote']['key'] ) ) : ?>
+											<button type="button" class="sitecarry-send" data-id="<?php echo esc_attr( $package_id ); ?>" data-to="<?php echo esc_attr( $send_to ); ?>">
+												<?php Icons::render( 'upload', 15, 2.2 ); ?>
+												<?php
+												/* translators: %s: storage name, e.g. Google Drive. */
+												echo esc_html( sprintf( __( 'Send to %s', 'sitecarry' ), $send_to ) );
+												?>
+											</button>
+										<?php endif; ?>
 										<?php if ( $on_server ) : ?>
 											<a href="<?php echo esc_url( $url ); ?>"><?php esc_html_e( 'Download archive', 'sitecarry' ); ?></a>
 										<?php endif; ?>
@@ -615,6 +633,7 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 								'backup'    => $entry['ok'] ? __( 'Backup', 'sitecarry' ) : __( 'Backup failed', 'sitecarry' ),
 								'rehearsal' => $entry['ok'] ? __( 'Rehearsed', 'sitecarry' ) : __( 'Rehearsal failed', 'sitecarry' ),
 								'deleted'   => __( 'Deleted', 'sitecarry' ),
+								'sent'      => __( 'Sent to storage', 'sitecarry' ),
 								'restore'   => $entry['ok'] ? __( 'Site restored', 'sitecarry' ) : __( 'Restore failed', 'sitecarry' ),
 							);
 
@@ -832,6 +851,57 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 			</aside>
 		</div>
 	</div>
+
+	<?php $dest_name = Storage::enabled() ? (string) Storage::client()->label() : ''; ?>
+	<?php if ( '' !== $dest_name ) : ?>
+	<dialog class="sitecarry-dialog sitecarry-dest-dialog" id="sitecarry-dest-dialog" aria-labelledby="sitecarry-dest-title">
+		<div class="sitecarry-dialog-head">
+			<h2 id="sitecarry-dest-title"><?php esc_html_e( 'Where should this backup go?', 'sitecarry' ); ?></h2>
+		</div>
+		<div class="sitecarry-dialog-body">
+			<p><?php esc_html_e( 'A package of the whole site is built on this server either way.', 'sitecarry' ); ?></p>
+			<div class="sitecarry-dest-options" role="radiogroup" aria-labelledby="sitecarry-dest-title">
+				<label class="sitecarry-dest-option">
+					<input type="radio" name="sitecarry-dest" value="remote" checked>
+					<span class="sitecarry-dest-text">
+						<strong><?php Icons::render( 'cloud', 17, 2.2 ); ?>
+						<?php
+						/* translators: %s: storage name, e.g. Google Drive. */
+						echo esc_html( sprintf( __( 'This server and %s', 'sitecarry' ), $dest_name ) );
+						?>
+						</strong>
+						<span>
+						<?php
+						/* translators: %s: storage name, e.g. Google Drive. */
+						echo esc_html( sprintf( __( 'Sent to %s as soon as it is built. What your Storage settings say.', 'sitecarry' ), $dest_name ) );
+						?>
+						</span>
+					</span>
+					<span class="sitecarry-dest-usual"><?php esc_html_e( 'Usual', 'sitecarry' ); ?></span>
+				</label>
+				<label class="sitecarry-dest-option">
+					<input type="radio" name="sitecarry-dest" value="local">
+					<span class="sitecarry-dest-text">
+						<strong><?php Icons::render( 'server', 17, 2.2 ); ?> <?php esc_html_e( 'This server only', 'sitecarry' ); ?></strong>
+						<span>
+						<?php
+						/* translators: %s: storage name, e.g. Google Drive. */
+						echo esc_html( sprintf( __( 'Nothing is uploaded. Quicker, for a backup you want before a change. You can still send it to %s later.', 'sitecarry' ), $dest_name ) );
+						?>
+						</span>
+					</span>
+				</label>
+			</div>
+		</div>
+		<div class="sitecarry-dialog-foot">
+			<span><?php esc_html_e( 'Scheduled backups always follow your Storage settings.', 'sitecarry' ); ?></span>
+			<div>
+				<button type="button" class="sitecarry-btn" id="sitecarry-dest-cancel"><?php esc_html_e( 'Cancel', 'sitecarry' ); ?></button>
+				<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="sitecarry-dest-go"><?php esc_html_e( 'Create backup', 'sitecarry' ); ?></button>
+			</div>
+		</div>
+	</dialog>
+	<?php endif; ?>
 
 	<dialog class="sitecarry-dialog" id="sitecarry-restore-dialog" aria-labelledby="sitecarry-dialog-title">
 		<div class="sitecarry-dialog-head">

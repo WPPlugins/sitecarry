@@ -177,32 +177,117 @@
 		} );
 	}
 
+	var destDialog = document.getElementById( 'sitecarry-dest-dialog' );
+
+	/**
+	 * Starts a backup.
+	 *
+	 * @param {boolean} localOnly Keep this one on this server, not sent to storage.
+	 */
+	function startBackup( localOnly ) {
+		startButton.disabled = true;
+		progress.hidden = false;
+		showError( '' );
+		render( 0, data.i18n.starting );
+
+		post( 'start', localOnly ? { local_only: '1' } : {} )
+			.then( function ( job ) {
+				var mode = document.getElementById( 'sitecarry-mode' );
+
+				currentJob = job.id;
+
+				if ( mode ) {
+					mode.textContent = job.background ? data.i18n.unattended : data.i18n.attended;
+				}
+
+				return drive( job.id, job.background );
+			} )
+			.then( finished )
+			.catch( function ( error ) {
+				showError( error.message );
+				startButton.disabled = false;
+			} );
+	}
+
 	if ( startButton ) {
+		// With storage set up, a manual backup first asks where it should go. Without
+		// storage there is only one answer, so it starts straight away.
 		startButton.addEventListener( 'click', function () {
-			startButton.disabled = true;
-			progress.hidden = false;
-			showError( '' );
-			render( 0, data.i18n.starting );
+			if ( destDialog ) {
+				destDialog.querySelector( 'input[value="remote"]' ).checked = true;
+				destDialog.showModal();
+				return;
+			}
 
-			post( 'start', {} )
-				.then( function ( job ) {
-					var mode = document.getElementById( 'sitecarry-mode' );
-
-					currentJob = job.id;
-
-					if ( mode ) {
-						mode.textContent = job.background ? data.i18n.unattended : data.i18n.attended;
-					}
-
-					return drive( job.id, job.background );
-				} )
-				.then( finished )
-				.catch( function ( error ) {
-					showError( error.message );
-					startButton.disabled = false;
-				} );
+			startBackup( false );
 		} );
 	}
+
+	if ( destDialog ) {
+		document.getElementById( 'sitecarry-dest-cancel' ).addEventListener( 'click', function () {
+			destDialog.close();
+		} );
+
+		document.getElementById( 'sitecarry-dest-go' ).addEventListener( 'click', function () {
+			var choice = destDialog.querySelector( 'input[name="sitecarry-dest"]:checked' );
+
+			destDialog.close();
+			startBackup( !! choice && 'local' === choice.value );
+		} );
+	}
+
+	/*
+	 * "Send to Google Drive" on a package kept on this server: one slice of the
+	 * upload per request, driven from this tab, then the list is reloaded.
+	 */
+	document.addEventListener( 'click', function ( event ) {
+		var button = event.target.closest( '.sitecarry-send' );
+
+		if ( ! button ) {
+			return;
+		}
+
+		var item = button.closest( '.sitecarry-package' );
+		var note = item ? item.querySelector( '.sitecarry-verify-result' ) : null;
+		var more = button.closest( 'details' );
+		var first = true;
+
+		if ( more ) {
+			more.open = false;
+		}
+
+		button.disabled = true;
+
+		function say( text, bad ) {
+			if ( note ) {
+				note.hidden = false;
+				note.textContent = text;
+				note.classList.toggle( 'is-bad', !! bad );
+			}
+		}
+
+		function next() {
+			post( 'send', { id: button.dataset.id, restart: first ? '1' : '0' } )
+				.then( function ( r ) {
+					first = false;
+
+					if ( r.done ) {
+						window.location.reload();
+						return;
+					}
+
+					say( data.i18n.sending.replace( '%1$s', button.dataset.to ).replace( '%2$s', String( r.percent ) ).replace( '%%', '%' ) );
+					next();
+				} )
+				.catch( function ( error ) {
+					button.disabled = false;
+					say( error.message, true );
+				} );
+		}
+
+		say( data.i18n.sending.replace( '%1$s', button.dataset.to ).replace( '%2$s', '0' ).replace( '%%', '%' ) );
+		next();
+	} );
 
 	/**
 	 * Closes out a run, whichever way it ended.

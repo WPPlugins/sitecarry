@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.40.1
+Stable tag: 1.41.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,6 +14,10 @@ Back up, restore and migrate your site — files and database in one package —
 
 Sitecarry builds a single package containing your site's files and a full database
 export, then lets you download it from the WordPress admin.
+
+Watch the four-minute tutorial: back up, send to Google Drive, prove the backup restores, restore and move a site.
+
+https://www.youtube.com/watch?v=kjVjTHJSFR8
 
 The build runs in short, resumable slices, so it works on shared hosting where a
 single PHP request is capped at 30 seconds. If a request times out, the next one
@@ -489,6 +493,10 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.41.0 =
+* New: with storage set up, Create backup first asks where this backup should go: this server and your storage (the usual, what the Storage settings say), or this server only, with nothing uploaded. Scheduled backups always follow the Storage settings.
+* New: a package kept on this server can be sent to your storage later, from its More menu ("Send to Google Drive", or wherever your storage is). The upload carries on where it stopped if the page is closed and opened again.
 
 = 1.40.1 =
 * Fixed: on LiteSpeed servers a backup running in the background stopped about a second into each step, moved only while a browser tab was open, and was abandoned after five restarts. LiteSpeed stops PHP when the request that started it lets go, and that is how a background step starts. While a job runs, Sitecarry now adds LiteSpeed's noabort rule to .htaccess inside an IfModule LiteSpeed block, and takes it out again when the job ends. Other servers are not touched. If .htaccess cannot be written, the Backups screen says so.
