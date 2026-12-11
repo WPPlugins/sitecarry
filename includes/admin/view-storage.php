@@ -93,6 +93,46 @@ $date_format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
 			<div class="notice notice-error"><p><?php echo esc_html( $drive_error ); ?></p></div>
 		<?php endif; ?>
 
+		<?php
+		$storage_problem = \Dotance\Sitecarry\Health::storage_problem();
+
+		if ( $storage_problem ) :
+			$reconnect = 'drive' === $chosen
+				? ( 'quick' === (string) $settings['drive_mode']
+					? wp_nonce_url( admin_url( 'admin-post.php?action=sitecarry_drive_quick' ), 'sitecarry_drive_quick' )
+					: wp_nonce_url( admin_url( 'admin-post.php?action=sitecarry_drive_connect' ), 'sitecarry_drive_connect' ) )
+				: '';
+			?>
+			<div class="sitecarry-callout is-bad sitecarry-problem" role="alert">
+				<?php Icons::render( 'alert', 20 ); ?>
+				<div>
+					<strong><?php echo esc_html( \Dotance\Sitecarry\Health::storage_headline( (string) $storage_problem['kind'], (string) $storage_problem['label'] ) ); ?></strong>
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: %s: date and time. */
+							__( 'Since %s. New backups stay on this server until it is fixed; nothing at the destination was deleted.', 'sitecarry' ),
+							wp_date( $date_format, (int) $storage_problem['at'] )
+						)
+					);
+					?>
+					<code class="sitecarry-problem-said"><?php echo esc_html( (string) $storage_problem['message'] ); ?></code>
+					<?php
+					$storage_advice = Storage::advice( (string) $storage_problem['message'] );
+
+					if ( '' !== $storage_advice ) :
+						?>
+						<span class="sitecarry-problem-fix"><?php echo esc_html( $storage_advice ); ?></span>
+					<?php elseif ( '' === $reconnect ) : ?>
+						<span class="sitecarry-problem-fix"><?php esc_html_e( 'Check the settings below, save, and press Test connection.', 'sitecarry' ); ?></span>
+					<?php endif; ?>
+				</div>
+				<?php if ( '' !== $reconnect && \Dotance\Sitecarry\Health::AUTH === $storage_problem['kind'] ) : ?>
+					<a class="sitecarry-btn sitecarry-btn-primary sitecarry-btn-sm" href="<?php echo esc_url( $reconnect ); ?>"><?php esc_html_e( 'Reconnect Google Drive', 'sitecarry' ); ?></a>
+				<?php endif; ?>
+			</div>
+		<?php endif; ?>
+
 		<div class="sitecarry-dests" role="radiogroup" aria-label="<?php esc_attr_e( 'Where packages go', 'sitecarry' ); ?>">
 			<?php foreach ( $destinations as $value => $destination ) : ?>
 				<label class="sitecarry-dest">
@@ -394,7 +434,7 @@ $date_format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
 					<div class="sitecarry-row">
 						<div class="sitecarry-row-text">
 							<strong><?php esc_html_e( 'Check it works', 'sitecarry' ); ?></strong>
-							<span><?php esc_html_e( 'Writes a small file and deletes it again, using the saved settings — so save first. This proves upload and delete permissions, which listing alone would not.', 'sitecarry' ); ?></span>
+							<span><?php esc_html_e( 'Uploads a 12 MB test file in pieces, the way a real backup goes up, reads it back to compare, then deletes it. Uses the saved settings, so save first.', 'sitecarry' ); ?></span>
 						</div>
 						<div class="sitecarry-row-control">
 							<button type="button" class="sitecarry-btn sitecarry-btn-primary" id="sitecarry-test-storage">

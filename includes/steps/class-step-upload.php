@@ -8,8 +8,11 @@
 namespace Dotance\Sitecarry\Steps;
 
 use Dotance\Sitecarry\Budget;
+use Dotance\Sitecarry\Health;
+use Dotance\Sitecarry\History;
 use Dotance\Sitecarry\Job;
 use Dotance\Sitecarry\Paths;
+use Dotance\Sitecarry\Remote_Check;
 use Dotance\Sitecarry\Storage\Storage;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -46,6 +49,26 @@ final class Step_Upload implements Step_Interface {
 			return true;
 		}
 
+		try {
+			return $this->transfer( $job, $budget );
+		} catch ( \Sitecarry_Auth_Exception $e ) {
+			// Not a passing fault: every backup from now on would stay here too, so
+			// it is said at once rather than at the next failed run.
+			Health::storage_failed( Health::AUTH, Storage::client_label(), $e->getMessage(), $job->id() );
+
+			throw $e;
+		}
+	}
+
+	/**
+	 * Moves the next chunks, and finishes the upload once all of them are there.
+	 *
+	 * @param Job    $job    Job being run.
+	 * @param Budget $budget Time slice.
+	 * @return bool Whether the upload is complete.
+	 * @throws \RuntimeException On failure.
+	 */
+	private function transfer( Job $job, Budget $budget ) {
 		$archive = Paths::job_file( $job->id(), 'archive.zip' );
 
 		if ( is_wp_error( $archive ) || ! is_readable( $archive ) ) {
@@ -135,17 +158,49 @@ final class Step_Upload implements Step_Interface {
 			throw $e;
 		}
 
-		$this->finish( $job, $key, $size );
+		$this->finish( $job, $client, $key, $size );
 
 		return true;
 	}
 
 	/**
-	 * @param Job    $job  Job being run.
-	 * @param string $key  Remote identifier written.
-	 * @param int    $size Bytes uploaded.
+	 * @param Job    $job    Job being run.
+	 * @param object $client Storage client.
+	 * @param string $key    Remote identifier written.
+	 * @param int    $size   Bytes uploaded.
+	 * @throws \RuntimeException When the copy at the destination is not the package.
 	 */
-	private function finish( Job $job, $key, $size ) {
+	private function finish( Job $job, $client, $key, $size ) {
+		// "Uploaded" only means the last request was answered. Ask what is there now.
+		$manifest = $this->manifest( $job );
+		$check    = Remote_Check::check( $client, $key, $manifest );
+
+		if ( Remote_Check::MISMATCH === $check['state'] ) {
+			$message = sprintf(
+				/* translators: 1: destination name, 2: bytes there, 3: bytes here. */
+				__( 'The copy on %1$s is not the backup: it holds %2$s, the package here is %3$s (or the checksum differs). It was not counted as an off-site copy; send it again from its menu.', 'sitecarry' ),
+				$client->label(),
+				size_format( max( 0, (int) $check['remote_bytes'] ) ),
+				size_format( (int) $size )
+			);
+
+			Health::storage_failed( Health::MISMATCH, $client->label(), $message, $job->id() );
+			History::record( 'checked', $job->id(), false, $message );
+
+			// A bad copy left there would look like a backup to anyone browsing the folder.
+			try {
+				$client->delete( $key );
+			} catch ( \RuntimeException $e ) {
+				unset( $e );
+			}
+
+			// Started afresh next time: resuming a session that produced a bad copy
+			// would only produce it again.
+			$job->set( 'upload', array() );
+
+			throw new \RuntimeException( $message );
+		}
+
 		Storage::record(
 			$job->id(),
 			array_merge(
@@ -154,14 +209,35 @@ final class Step_Upload implements Step_Interface {
 					'key'     => $key,
 					'bytes'   => $size,
 					'sent_at' => gmdate( 'c' ),
+					'checked' => $check,
 				)
 			)
 		);
+
+		Health::storage_ok();
 
 		$result             = (array) $job->get( 'result', array() );
 		$result['uploaded'] = $key;
 
 		$job->set( 'result', $result );
+	}
+
+	/**
+	 * The package's manifest as written by the finalize step.
+	 *
+	 * @param Job $job Job being run.
+	 * @return array
+	 */
+	private function manifest( Job $job ) {
+		$path = Paths::job_file( $job->id(), 'manifest.json' );
+
+		if ( is_wp_error( $path ) || ! is_readable( $path ) ) {
+			return array();
+		}
+
+		$data = json_decode( (string) file_get_contents( $path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file.
+
+		return is_array( $data ) ? $data : array();
 	}
 
 	/**

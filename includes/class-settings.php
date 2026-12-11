@@ -67,7 +67,7 @@ final class Settings {
 	 * unchecked box is indistinguishable from a field that was never on the page.
 	 */
 	const SECTIONS = array(
-		'general' => array( 'frequency', 'hour', 'day', 'incremental', 'full_every', 'retain', 'all_tables', 'skip_transients', 'exclude', 'max_file_mb', 'compression', 'rehearse' ),
+		'general' => array( 'frequency', 'hour', 'day', 'incremental', 'full_every', 'retain', 'retain_gb', 'space_guard', 'all_tables', 'skip_transients', 'exclude', 'max_file_mb', 'compression', 'rehearse' ),
 		'storage' => array(
 			'destination',
 			's3_bucket',
@@ -89,7 +89,7 @@ final class Settings {
 			'drive_refresh_token',
 			'drive_folder',
 		),
-		'notify'  => array( 'notify', 'notify_email', 'notify_webhook', 'notify_passphrase' ),
+		'notify'  => array( 'notify', 'notify_email', 'notify_webhook', 'notify_passphrase', 'notify_late', 'notify_storage' ),
 	);
 
 	/**
@@ -103,6 +103,12 @@ final class Settings {
 			'hour'            => 3,
 			'day'             => 0,
 			'retain'          => 5,
+			// 0 is no size limit. Off by default: a limit that started deleting
+			// packages after an update would be taking a decision that is the owner's.
+			'retain_gb'       => 0,
+			// On: a backup that would leave the server with less than a gigabyte free
+			// does not start. A full disk takes the whole site down, not just the backup.
+			'space_guard'     => true,
 			'all_tables'      => false,
 			'skip_transients' => true,
 			'exclude'         => self::DEFAULT_EXCLUDES, // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- Not a query argument: this is the list of file paths the backup skips. The plugin never calls get_posts().
@@ -152,6 +158,10 @@ final class Settings {
 			// server, so a server that is gone takes it along — and the email is the
 			// one copy that is not on that server. Never sent to Slack or Discord.
 			'notify_passphrase' => true,
+			// One message when a scheduled backup is overdue, and one when storage stops
+			// accepting the backups. Both stay quiet until the problem is over and back.
+			'notify_late'       => true,
+			'notify_storage'    => true,
 		);
 	}
 
@@ -287,6 +297,8 @@ final class Settings {
 			'day'             => max( 0, min( 6, isset( $raw['day'] ) ? (int) $raw['day'] : $defaults['day'] ) ),
 			// 0 means keep every package. Negative would delete everything, so clamp.
 			'retain'          => max( 0, min( 100, isset( $raw['retain'] ) ? (int) $raw['retain'] : $defaults['retain'] ) ),
+			'retain_gb'       => max( 0, min( 10000, isset( $raw['retain_gb'] ) ? (int) $raw['retain_gb'] : $defaults['retain_gb'] ) ),
+			'space_guard'     => ! empty( $raw['space_guard'] ),
 			'all_tables'      => ! empty( $raw['all_tables'] ),
 			'skip_transients' => ! empty( $raw['skip_transients'] ),
 			'exclude'         => array_values( array_unique( $exclude ) ), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- Not a query argument: this is the list of file paths the backup skips. The plugin never calls get_posts().
@@ -329,6 +341,8 @@ final class Settings {
 			'notify_email'    => self::email( isset( $raw['notify_email'] ) ? (string) $raw['notify_email'] : '' ),
 			'notify_webhook'  => self::webhook( isset( $raw['notify_webhook'] ) ? (string) $raw['notify_webhook'] : '' ),
 			'notify_passphrase' => ! empty( $raw['notify_passphrase'] ),
+			'notify_late'       => ! empty( $raw['notify_late'] ),
+			'notify_storage'    => ! empty( $raw['notify_storage'] ),
 		);
 	}
 

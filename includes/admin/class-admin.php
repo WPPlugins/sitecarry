@@ -210,6 +210,9 @@ final class Admin {
 
 		update_option( Settings::OPTION, $settings );
 
+		// A fresh sign-in ends a "Drive stopped accepting Sitecarry".
+		\Dotance\Sitecarry\Health::storage_ok();
+
 		// The one-time code leaves the address bar, so a reload cannot fail on a code
 		// that has already been spent.
 		wp_safe_redirect( add_query_arg( 'sitecarry-saved', '1', admin_url( 'admin.php?page=sitecarry-storage' ) ) );
@@ -246,6 +249,8 @@ final class Admin {
 		}
 
 		update_option( Settings::OPTION, $settings );
+
+		\Dotance\Sitecarry\Health::storage_ok();
 
 		// Redirect so the one-time code leaves the address bar and the browser
 		// history — reloading with it still there would fail confusingly.
@@ -503,6 +508,7 @@ The backups themselves are not touched — only the record of what has happened.
 					'unattended' => __( 'Running in the background — you can close this tab.', 'sitecarry' ),
 					'attended'  => __( 'Keep this tab open until the backup finishes.', 'sitecarry' ),
 					'testing'    => __( 'Testing…', 'sitecarry' ),
+					'howToFix'   => __( 'How to fix it:', 'sitecarry' ),
 					'rehearsing' => __( 'Starting the rehearsal…', 'sitecarry' ),
 					'found'     => __( 'files found', 'sitecarry' ),
 					'stop'      => __( "Stop this backup and delete what it has built so far?\n\nA half-finished package cannot be restored from, so nothing of value is lost — but the work done so far is.", 'sitecarry' ),
@@ -575,6 +581,8 @@ The backups themselves are not touched — only the record of what has happened.
 					'writeOk'       => __( 'WordPress can write to this site\'s files', 'sitecarry' ),
 					/* translators: 1: WordPress version of the package, 2: PHP version of the package, 3: WordPress version here, 4: PHP version here. */
 					'versions'      => __( 'Made with WordPress %1$s and PHP %2$s; this site runs WordPress %3$s and PHP %4$s', 'sitecarry' ),
+					/* translators: 1: database server the package was made on, 2: database server here. */
+					'collations'    => __( 'Database made on %1$s, this server runs %2$s: these collations do not exist here and are changed to their closest match while importing', 'sitecarry' ),
 					/* translators: 1: address the package was made on, 2: this site's address. */
 					'elsewhere'     => __( 'The package is from %1$s; this site is %2$s', 'sitecarry' ),
 					'elsewhereNote' => __( 'Addresses inside the content are changed to this site\'s automatically, and the users become the old site\'s.', 'sitecarry' ),
@@ -676,6 +684,15 @@ The backups themselves are not touched — only the record of what has happened.
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() above ran check_ajax_referer().
 		if ( ! empty( $_POST['local_only'] ) && Storage::enabled() ) {
 			$options['local_only'] = true;
+		}
+
+		// Said on the screen straight away; no message is sent for a backup the
+		// person watching it was refused.
+		$room = \Dotance\Sitecarry\Health::room_problem();
+
+		if ( '' !== $room ) {
+			History::record( 'space', '', false, $room );
+			wp_send_json_error( array( 'message' => $room ) );
 		}
 
 		$job = Job::create( $options, $background );
@@ -993,22 +1010,37 @@ The backups themselves are not touched — only the record of what has happened.
 			);
 		}
 
-		$client = null;
-
 		try {
 			$client = Storage::client();
-			$client->test();
 		} catch ( \RuntimeException $e ) {
 			wp_send_json_error( array( 'message' => $e->getMessage() ) );
 		}
+
+		$report = Storage::run_test( $client );
+
+		if ( ! $report['ok'] ) {
+			wp_send_json_error(
+				array(
+					/* translators: %s: destination name, e.g. "Amazon S3". */
+					'message' => sprintf( __( '%s failed the test.', 'sitecarry' ), $client->label() ),
+					'steps'   => $report['steps'],
+					'error'   => $report['error'],
+					'advice'  => $report['advice'],
+				)
+			);
+		}
+
+		// Whatever was wrong with storage before, it works now.
+		\Dotance\Sitecarry\Health::storage_ok();
 
 		wp_send_json_success(
 			array(
 				'message' => sprintf(
 					/* translators: %s: destination name, e.g. "Amazon S3". */
-					__( 'Connected. Sitecarry can upload to and delete from %s.', 'sitecarry' ),
+					__( '%s passed: a backup can go up, be read back and be pruned.', 'sitecarry' ),
 					$client->label()
 				),
+				'steps'   => $report['steps'],
 			)
 		);
 	}

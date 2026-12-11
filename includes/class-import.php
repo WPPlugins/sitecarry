@@ -506,15 +506,26 @@ final class Import {
 		$problems  = Restore::preflight( $id, true );
 		$free      = @disk_free_space( Paths::site_root() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- hosts that hide this answer false, which is handled below.
 
-		global $wp_version;
+		global $wp_version, $wpdb;
+
+		// A MySQL 8 package on MariaDB, or the other way round: named here, before the
+		// import, with what each collation will become. Packages from before 1.42.0
+		// do not list their collations; those are still mapped while importing.
+		$collations = \Sitecarry_Collation::plan(
+			isset( $manifest['database']['collations'] ) ? (array) $manifest['database']['collations'] : array(),
+			Sql_Import::supported_collations()
+		);
 
 		wp_send_json_success(
 			array_merge(
 				self::describe( $id ),
 				array(
-					'key'       => $state,
-					'problems'  => array_values( $problems ),
-					'elsewhere' => $elsewhere,
+					'key'        => $state,
+					'problems'   => array_values( $problems ),
+					'collations' => $collations,
+					'db_from'    => (string) ( $manifest['database']['server'] ?? '' ),
+					'db_here'    => (string) $wpdb->db_server_info(),
+					'elsewhere'  => $elsewhere,
 					'free'      => false === $free ? '' : size_format( $free ),
 					'needed'    => size_format( (int) ( $manifest['files']['bytes'] ?? 0 ) * 1.2 ),
 					'here'      => array(

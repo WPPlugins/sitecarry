@@ -53,6 +53,13 @@ function sitecarry_uninstall_site() {
 	delete_option( 'sitecarry_review' );
 	delete_option( 'sitecarry_pull_links' );
 
+	// The standing checks: storage problem, late alert, last clean-up.
+	delete_option( 'sitecarry_storage_problem' );
+	delete_option( 'sitecarry_late_alerted' );
+	delete_option( 'sitecarry_last_cleanup' );
+	delete_transient( 'sitecarry_health_ran' );
+	delete_transient( 'sitecarry_space_alerted' );
+
 	// Every hook the plugin schedules. A missed one leaves a cron event pointing
 	// at a class that no longer exists, which WordPress then fires for ever.
 	$hooks = array(

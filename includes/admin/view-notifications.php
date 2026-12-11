@@ -84,6 +84,21 @@ $site = (string) get_bloginfo( 'name' );
 					<?php endforeach; ?>
 				</div>
 
+				<div class="sitecarry-row">
+					<div class="sitecarry-row-text">
+						<strong><label for="scy-notify-late"><?php esc_html_e( 'Also tell me when a backup is late', 'sitecarry' ); ?></label></strong>
+						<span><?php esc_html_e( 'When no backup has finished for longer than the schedule allows (daily: 2 days, weekly: 9 days). Checked once an hour. One message, then quiet until a backup works again.', 'sitecarry' ); ?></span>
+					</div>
+					<input class="sitecarry-toggle" type="checkbox" name="notify_late" id="scy-notify-late" value="1" <?php checked( ! empty( $settings['notify_late'] ) ); ?>>
+				</div>
+				<div class="sitecarry-row">
+					<div class="sitecarry-row-text">
+						<strong><label for="scy-notify-storage"><?php esc_html_e( 'Also tell me when storage stops working', 'sitecarry' ); ?></label></strong>
+						<span><?php esc_html_e( 'Google Drive sign-in removed, S3 keys refused, FTP login failing, or a copy that does not match after upload. Sent the moment it happens, not at the next backup.', 'sitecarry' ); ?></span>
+					</div>
+					<input class="sitecarry-toggle" type="checkbox" name="notify_storage" id="scy-notify-storage" value="1" <?php checked( ! empty( $settings['notify_storage'] ) ); ?>>
+				</div>
+
 				<div class="sitecarry-fields">
 					<label class="sitecarry-field"><span><?php esc_html_e( 'Email', 'sitecarry' ); ?></span>
 						<input type="email" name="notify_email" id="scy-notify-email"

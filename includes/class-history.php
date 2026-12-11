@@ -100,7 +100,17 @@ final class History {
 		}
 
 		if ( ! empty( $manifest['remote']['key'] ) ) {
-			$detail[] = __( 'uploaded', 'sitecarry' );
+			$checked  = (string) ( $manifest['remote']['checked']['state'] ?? '' );
+			$detail[] = 'match' === $checked
+				? __( 'uploaded, checksum checked', 'sitecarry' )
+				: ( 'size' === $checked ? __( 'uploaded, size checked', 'sitecarry' ) : __( 'uploaded', 'sitecarry' ) );
+		}
+
+		$skipped = isset( $manifest['files']['skipped'] ) ? count( (array) $manifest['files']['skipped'] ) : 0;
+
+		if ( $skipped > 0 ) {
+			/* translators: %d: number of warnings. */
+			$detail[] = sprintf( _n( '%d warning', '%d warnings', $skipped, 'sitecarry' ), $skipped );
 		}
 
 		self::record( 'backup', $id, true, implode( ' · ', $detail ) );

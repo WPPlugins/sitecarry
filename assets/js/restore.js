@@ -631,6 +631,17 @@
 			}
 
 			list.appendChild( check( 'info', fmt( t.versions, info.wp || '?', info.php || '?', info.here.wp, info.here.php ) ) );
+
+			// MySQL 8 onto MariaDB and the other way round: said before the import.
+			if ( info.collations && info.collations.length ) {
+				list.appendChild( check(
+					'good',
+					fmt( t.collations, info.db_from || '?', info.db_here || '?' ),
+					info.collations.map( function ( c ) {
+						return c.from + ' → ' + c.to;
+					} ).join( ' · ' )
+				) );
+			}
 			list.appendChild( check( 'info', info.elsewhere ? fmt( t.elsewhere, info.from, info.here.host ) : t.sameSite, info.elsewhere ? t.elsewhereNote : '' ) );
 
 			if ( 'ok' === info.key ) {

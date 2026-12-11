@@ -1045,6 +1045,28 @@ function scy_run_statement( $db, $statement, $from = '', $to = '' ) {
 
 	$statement = scy_retable( $statement, $from, $to );
 
+	// A package from MySQL 8 onto MariaDB, or the other way round, names collations
+	// this server does not have ("#1273 Unknown collation"). Asked once per request.
+	static $supported = null;
+
+	if ( null === $supported ) {
+		$names  = array();
+		$result = $db->query( 'SHOW COLLATION' );
+
+		if ( $result instanceof mysqli_result ) {
+			while ( $row = $result->fetch_row() ) {
+				$names[] = $row[0];
+			}
+
+			$result->free();
+		}
+
+		$supported = Sitecarry_Collation::supported( $names );
+	}
+
+	$changed   = array();
+	$statement = Sitecarry_Collation::rewrite( $statement, $supported, $changed );
+
 	if ( false === $db->query( $statement ) ) {
 		scy_fail( 'Database import failed: ' . $db->error . ' — while running: ' . substr( $statement, 0, 160 ) );
 	}

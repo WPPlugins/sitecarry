@@ -197,14 +197,51 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 		$data = json_decode( $response['body'], true );
 
 		if ( empty( $data['access_token'] ) ) {
-			throw new RuntimeException(
-				'Google refused the stored connection (' . self::error_message( $response['body'] ) . '). Reconnect Drive.'
-			);
+			$message = 'Google refused the stored connection (' . self::error_message( $response['body'] ) . '). Reconnect Drive.';
+
+			// 400/401 from the token endpoint is Google saying the grant itself is
+			// gone (invalid_grant: access removed, password changed, token expired),
+			// not a passing fault; a 5xx is worth retrying later.
+			if ( self::refused( $response['code'] ) ) {
+				throw new Sitecarry_Auth_Exception( $message );
+			}
+
+			throw new RuntimeException( $message );
 		}
 
 		$this->access_token = (string) $data['access_token'];
 
 		return $this->access_token;
+	}
+
+	/**
+	 * Whether a token answer means the sign-in is no longer accepted.
+	 *
+	 * @param int $code HTTP status.
+	 * @return bool
+	 */
+	public static function refused( $code ) {
+		return in_array( (int) $code, array( 400, 401, 403 ), true );
+	}
+
+	/**
+	 * Whether a Drive API answer is worth asking again after a short wait.
+	 *
+	 * Google answers "slow down" with 429, or with 403 and a rateLimitExceeded or
+	 * userRateLimitExceeded reason; 5xx is its own side failing for a moment.
+	 *
+	 * @param int    $code HTTP status.
+	 * @param string $body Response body.
+	 * @return bool
+	 */
+	public static function retryable( $code, $body ) {
+		$code = (int) $code;
+
+		if ( 429 === $code || ( $code >= 500 && $code <= 504 ) ) {
+			return true;
+		}
+
+		return 403 === $code && (bool) preg_match( '/"reason"\s*:\s*"(?:rateLimitExceeded|userRateLimitExceeded)"/', (string) $body );
 	}
 
 	/**
@@ -234,9 +271,13 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 		$data = json_decode( $response['body'], true );
 
 		if ( empty( $data['access_token'] ) ) {
-			throw new RuntimeException(
-				'The Google connection could not be refreshed (' . self::error_message( $response['body'] ) . '). Reconnect Drive, or connect with your own Google app.'
-			);
+			$message = 'The Google connection could not be refreshed (' . self::error_message( $response['body'] ) . '). Reconnect Drive, or connect with your own Google app.';
+
+			if ( self::refused( $response['code'] ) ) {
+				throw new Sitecarry_Auth_Exception( $message );
+			}
+
+			throw new RuntimeException( $message );
 		}
 
 		$this->access_token = (string) $data['access_token'];
@@ -255,12 +296,27 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 	private function call( $method, $url, array $headers = array(), $body = '' ) {
 		$headers['Authorization'] = 'Bearer ' . $this->token();
 
-		$response = Sitecarry_Http::request( $method, $url, $headers, $body );
+		// Waits of 1, 2 and 4 seconds: long enough for Google's per-second limits to
+		// pass, short enough to stay inside one request's time.
+		foreach ( array( 1, 2, 4, 0 ) as $wait ) {
+			$response = Sitecarry_Http::request( $method, $url, $headers, $body );
+
+			if ( 0 === $wait || ! self::retryable( $response['code'], $response['body'] ) ) {
+				break;
+			}
+
+			sleep( $wait );
+		}
 
 		if ( $response['code'] < 200 || $response['code'] > 299 ) {
-			throw new RuntimeException(
-				sprintf( 'Google Drive rejected the request (HTTP %d): %s', $response['code'], self::error_message( $response['body'] ) )
-			);
+			$message = sprintf( 'Google Drive rejected the request (HTTP %d): %s', $response['code'], self::error_message( $response['body'] ) );
+
+			// 401 with a fresh token means Google no longer accepts it at all.
+			if ( 401 === (int) $response['code'] ) {
+				throw new Sitecarry_Auth_Exception( $message );
+			}
+
+			throw new RuntimeException( $message );
 		}
 
 		return $response;
@@ -462,6 +518,24 @@ class Sitecarry_Drive implements Sitecarry_Storage {
 		}
 
 		return $offset >= $total;
+	}
+
+	/**
+	 * What Drive holds under a file id, for checking a copy after upload.
+	 *
+	 * @param string $key File id.
+	 * @return array{bytes:int,md5:string,etag:string}
+	 * @throws RuntimeException When Drive refuses the request.
+	 */
+	public function inspect( $key ) {
+		$response = $this->call( 'GET', self::API_URL . '/files/' . rawurlencode( $key ) . '?fields=size,md5Checksum&supportsAllDrives=true' );
+		$data     = json_decode( $response['body'], true );
+
+		return array(
+			'bytes' => isset( $data['size'] ) ? (int) $data['size'] : 0,
+			'md5'   => isset( $data['md5Checksum'] ) ? strtolower( (string) $data['md5Checksum'] ) : '',
+			'etag'  => '',
+		);
 	}
 
 	/**

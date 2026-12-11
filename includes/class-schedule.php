@@ -135,6 +135,15 @@ final class Schedule {
 			return;
 		}
 
+		// A backup that fills the disk takes the whole site down with it.
+		$room = Health::room_problem();
+
+		if ( '' !== $room ) {
+			Health::refused_for_room( $room );
+
+			return;
+		}
+
 		$job = Job::create( Plugin::default_options(), true );
 
 		if ( is_wp_error( $job ) ) {
@@ -155,15 +164,35 @@ final class Schedule {
 	public static function apply_retention( $keep_id = '' ) {
 		$keep = (int) Settings::get( 'retain' );
 
-		if ( $keep < 1 ) {
-			return;
-		}
-
 		// Retention counts *chains*, not packages. Deleting the oldest package would
 		// delete the base every increment after it depends on, leaving a pile of
 		// diffs that restore to nothing. With incremental off every package is its
 		// own chain, so this is the same as counting packages.
-		foreach ( Chain::expendable( Chain::manifests(), $keep ) as $id ) {
+		if ( $keep > 0 ) {
+			foreach ( Chain::expendable( Chain::manifests(), $keep ) as $id ) {
+				if ( $id === $keep_id ) {
+					continue;
+				}
+
+				Paths::delete_job( $id );
+			}
+		}
+
+		// Then the size limit, when there is one: whichever limit is reached first wins.
+		$limit = (int) Settings::get( 'retain_gb' ) * 1073741824;
+
+		if ( $limit < 1 ) {
+			return;
+		}
+
+		$manifests = Chain::manifests();
+		$sizes     = array();
+
+		foreach ( array_keys( $manifests ) as $id ) {
+			$sizes[ $id ] = Health::packages_bytes( array( $id ) );
+		}
+
+		foreach ( Health::over_limit( Chain::group( $manifests ), $sizes, $limit ) as $id ) {
 			if ( $id === $keep_id ) {
 				continue;
 			}

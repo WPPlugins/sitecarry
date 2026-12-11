@@ -107,7 +107,7 @@ class Sitecarry_Ftp implements Sitecarry_Storage {
 		if ( ! @ftp_login( $connection, (string) $this->config['user'], (string) $this->config['password'] ) ) { // phpcs:ignore
 			@ftp_close( $connection ); // phpcs:ignore
 
-			throw new RuntimeException( 'The FTP server rejected that username or password.' );
+			throw new Sitecarry_Auth_Exception( 'The FTP server rejected that username or password.' );
 		}
 
 		// Almost every server behind a firewall needs this, and the failure without
@@ -294,6 +294,27 @@ class Sitecarry_Ftp implements Sitecarry_Storage {
 		}
 
 		return FTP_FINISHED === $state;
+	}
+
+	/**
+	 * What the server holds under a path, for checking a copy after upload.
+	 *
+	 * FTP can report a size and nothing else, so an FTP copy is checked by size.
+	 * Some servers do not support even that and answer -1, which is passed on as
+	 * "could not tell", not as an empty file.
+	 *
+	 * @param string $key Remote path.
+	 * @return array{bytes:int,md5:string,etag:string}
+	 * @throws RuntimeException On failure.
+	 */
+	public function inspect( $key ) {
+		$size = @ftp_size( $this->connect(), $key ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- -1 means the server would not say, handled by the caller.
+
+		return array(
+			'bytes' => (int) $size,
+			'md5'   => '',
+			'etag'  => '',
+		);
 	}
 
 	/**

@@ -37,6 +37,7 @@ final class Installer {
 		'sitecarry-prefix.php',
 		'sitecarry-replacer.php',
 		'sitecarry-sql-reader.php',
+		'sitecarry-collation.php',
 		'sitecarry-storage.php',
 		'sitecarry-http.php',
 		'sitecarry-s3.php',

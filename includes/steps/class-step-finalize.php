@@ -99,9 +99,15 @@ final class Step_Finalize implements Step_Interface {
 
 		$size = (int) @filesize( $archive ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 
+		// One read for all three: SHA-256 proves the package, MD5 and the multipart
+		// ETag let the copy at the destination be checked against it after upload.
+		$hashes = \Dotance\Sitecarry\Remote_Check::hashes( $archive, self::MAX_HASH_BYTES );
+
 		$manifest['archive'] = array(
-			'bytes'  => $size,
-			'sha256' => $size > 0 && $size <= self::MAX_HASH_BYTES ? hash_file( 'sha256', $archive ) : null,
+			'bytes'   => $size,
+			'sha256'  => $hashes['sha256'],
+			'md5'     => $hashes['md5'],
+			's3_etag' => $hashes['s3_etag'],
 		);
 
 		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
@@ -234,6 +240,11 @@ final class Step_Finalize implements Step_Interface {
 				'server'     => (string) $wpdb->db_version(),
 				'tables'     => isset( $db['tables'] ) ? array_values( (array) $db['tables'] ) : array(),
 				'rows'       => isset( $db['rows'] ) ? (int) $db['rows'] : 0,
+				// Size of the export before compression, for the package report.
+				'bytes'      => $this->export_bytes( $job ),
+				// Read by a restore on another server before it starts, so a MySQL /
+				// MariaDB difference is named up front rather than met halfway.
+				'collations' => $this->collations( isset( $db['tables'] ) ? (array) $db['tables'] : array() ),
 			),
 			'files'       => array(
 				// `count` is every file on the site; `archived` is what this package
@@ -252,6 +263,51 @@ final class Step_Finalize implements Step_Interface {
 				'password_hash' => $hash,
 			),
 		);
+	}
+
+	/**
+	 * @param Job $job Job being run.
+	 * @return int Bytes of the SQL export, still on disk at this point.
+	 */
+	private function export_bytes( Job $job ) {
+		$sql = Paths::job_file( $job->id(), 'database.sql' );
+
+		return is_wp_error( $sql ) ? 0 : (int) @filesize( $sql ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a missing export is reported as 0.
+	}
+
+	/**
+	 * Every collation the exported tables and their columns use.
+	 *
+	 * @param string[] $tables Exported tables.
+	 * @return string[]
+	 */
+	private function collations( array $tables ) {
+		global $wpdb;
+
+		$tables = array_values( array_filter( array_map( 'strval', $tables ) ) );
+
+		if ( ! $tables ) {
+			return array();
+		}
+
+		$in = implode( ',', array_fill( 0, count( $tables ), '%s' ) );
+
+		$wpdb->suppress_errors( true );
+		// phpcs:disable WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $in is only %s placeholders, one per table; server metadata.
+		$names = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT DISTINCT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ($in) AND TABLE_COLLATION IS NOT NULL
+				UNION SELECT DISTINCT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ($in) AND COLLATION_NAME IS NOT NULL",
+				array_merge( $tables, $tables )
+			)
+		);
+		// phpcs:enable
+		$wpdb->suppress_errors( false );
+
+		$names = array_values( array_unique( array_map( 'strtolower', array_map( 'strval', (array) $names ) ) ) );
+		sort( $names );
+
+		return $names;
 	}
 
 	/**

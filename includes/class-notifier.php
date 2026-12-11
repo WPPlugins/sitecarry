@@ -266,7 +266,9 @@ final class Notifier {
 			$html .= self::recovery_html( $m['packages'] );
 		}
 
-		$html .= '<div style="margin:22px 28px 26px;padding-top:16px;border-top:1px solid #EDF0F1"><a href="' . esc_url( admin_url( 'admin.php?page=sitecarry' ) ) . '" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#0B7A6E;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none">' . esc_html__( 'Open Sitecarry', 'sitecarry' ) . '</a>';
+		// The button names the one thing to do, when there is one (Reconnect Google Drive).
+		$cta   = isset( $m['cta'] ) && is_array( $m['cta'] ) ? $m['cta'] : array( __( 'Open Sitecarry', 'sitecarry' ), admin_url( 'admin.php?page=sitecarry' ) );
+		$html .= '<div style="margin:22px 28px 26px;padding-top:16px;border-top:1px solid #EDF0F1"><a href="' . esc_url( (string) $cta[1] ) . '" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#0B7A6E;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none">' . esc_html( (string) $cta[0] ) . '</a>';
 		$html .= '<div style="margin-top:14px;font-size:12px;color:#7A8A93">' . esc_html__( 'Sent by Sitecarry on your own site. Change what is reported under Sitecarry, Notifications.', 'sitecarry' ) . '</div></div>';
 		$html .= '</div></div>';
 
@@ -509,6 +511,37 @@ final class Notifier {
 	 * @param string $html    The email, when it is richer than the plain message.
 	 */
 	private function send( $subject, $body, $html = '' ) {
+		self::deliver( $subject, $body, $html );
+	}
+
+	/**
+	 * Sends one of the standing alerts — a late backup, storage that stopped working.
+	 *
+	 * Gated twice: never when notifications are off altogether, and only when the
+	 * alert's own switch is on.
+	 *
+	 * @param string $setting Setting that switches this alert on (notify_late, notify_storage).
+	 * @param string $subject Subject line.
+	 * @param array  $m       What email_html() takes.
+	 * @param string $plain   The same message as plain text, for webhooks.
+	 * @return bool Whether it was sent.
+	 */
+	public static function alert( $setting, $subject, array $m, $plain ) {
+		if ( 'never' === (string) Settings::get( 'notify' ) || ! Settings::get( $setting ) ) {
+			return false;
+		}
+
+		self::deliver( $subject, $plain, self::email_html( $m ) );
+
+		return true;
+	}
+
+	/**
+	 * @param string $subject Subject line.
+	 * @param string $body    Plain message, which is what a webhook gets.
+	 * @param string $html    The email, when it is richer than the plain message.
+	 */
+	private static function deliver( $subject, $body, $html = '' ) {
 		$email = trim( (string) Settings::get( 'notify_email' ) );
 		$email = '' !== $email ? $email : (string) get_option( 'admin_email' );
 

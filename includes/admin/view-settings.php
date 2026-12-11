@@ -119,6 +119,24 @@ $rehearse_time = date_i18n(
 							<span><?php echo empty( $settings['incremental'] ) ? esc_html__( 'packages', 'sitecarry' ) : esc_html__( 'sets', 'sitecarry' ); ?></span>
 						</div>
 					</div>
+					<div class="sitecarry-row">
+						<div class="sitecarry-row-text">
+							<strong><label for="scy-retain-gb"><?php esc_html_e( 'And at most', 'sitecarry' ); ?></label></strong>
+							<span><?php esc_html_e( 'Whichever limit is reached first wins: the oldest packages go until both fit. The newest is never deleted, even if it alone is larger. Use 0 for no size limit.', 'sitecarry' ); ?></span>
+						</div>
+						<div class="sitecarry-row-control">
+							<input type="number" name="retain_gb" id="scy-retain-gb" min="0" max="10000" value="<?php echo esc_attr( (string) $settings['retain_gb'] ); ?>">
+							<span><?php esc_html_e( 'GB on this server', 'sitecarry' ); ?></span>
+						</div>
+					</div>
+					<div class="sitecarry-row">
+						<div class="sitecarry-row-text">
+							<strong><label for="scy-space-guard"><?php esc_html_e( 'Warn me before the server runs out of space', 'sitecarry' ); ?></label></strong>
+							<span><?php esc_html_e( 'Before each backup Sitecarry estimates its size from the last one. If less than 1 GB would be left free, the backup does not start and you are told instead of the disk filling up. On shared hosting, which does not report the space a plan has left, it checks the backup against the size limit above instead.', 'sitecarry' ); ?></span>
+						</div>
+						<input class="sitecarry-toggle" type="checkbox" name="space_guard" id="scy-space-guard" value="1" <?php checked( ! empty( $settings['space_guard'] ) ); ?>>
+					</div>
+					<p class="sitecarry-hint"><?php esc_html_e( 'When a backup stops halfway, the half-written files it leaves behind are deleted a day later, and the Backups screen says how much space that freed.', 'sitecarry' ); ?></p>
 					<?php if ( ! empty( $settings['incremental'] ) ) : ?>
 						<details class="sitecarry-why">
 							<summary><?php esc_html_e( 'Why sets, not packages', 'sitecarry' ); ?></summary>

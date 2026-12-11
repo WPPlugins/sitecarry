@@ -126,3 +126,14 @@ interface Sitecarry_Storage {
 	 */
 	public function test();
 }
+
+/**
+ * The destination refused who we are, rather than failing for a moment.
+ *
+ * A revoked Google sign-in, S3 keys that were deleted, an FTP password that was
+ * changed: retrying will not help, and every backup until someone acts stays on
+ * the server. Kept apart from a dropped connection so the plugin can say so at
+ * once instead of at the next failed backup.
+ */
+class Sitecarry_Auth_Exception extends RuntimeException {
+}

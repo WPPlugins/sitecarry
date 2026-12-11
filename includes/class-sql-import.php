@@ -23,6 +23,41 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Sql_Import {
 
 	/**
+	 * This server's collations, asked once per request.
+	 *
+	 * @var array<string,bool>|null
+	 */
+	private static $supported = null;
+
+	/**
+	 * Collations changed during the current tick, from => to.
+	 *
+	 * @var array<string,string>
+	 */
+	private static $changed = array();
+
+	/**
+	 * This server's collations as a lookup set; empty when it would not say.
+	 *
+	 * @return array<string,bool>
+	 */
+	public static function supported_collations() {
+		global $wpdb;
+
+		if ( null === self::$supported ) {
+			self::load_shared();
+
+			$wpdb->suppress_errors( true );
+			$names = $wpdb->get_col( 'SHOW COLLATION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- server metadata, not table data.
+			$wpdb->suppress_errors( false );
+
+			self::$supported = \Sitecarry_Collation::supported( (array) $names );
+		}
+
+		return self::$supported;
+	}
+
+	/**
 	 * Imports as much of the export as the budget allows.
 	 *
 	 * @param string $archive Path to the package archive.
@@ -76,6 +111,9 @@ final class Sql_Import {
 		// reached yet fails outright. Per tick is the only scope that covers it.
 		$wpdb->query( 'SET FOREIGN_KEY_CHECKS = 0' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a session setting, not a query against any table.
 
+		self::supported_collations();
+		self::$changed = array();
+
 		$reader = new \Sitecarry_Sql_Reader();
 		$count  = (int) $cursor['statements'];
 		$done   = false;
@@ -118,6 +156,9 @@ final class Sql_Import {
 		// across ticks is re-read whole rather than losing its head.
 		$cursor['offset']     = $done ? 0 : ( ftell( $stream ) - $reader->buffered() );
 		$cursor['statements'] = $count;
+
+		// Kept across ticks, so whoever reports the import can say what was changed.
+		$cursor['collations'] = array_merge( isset( $cursor['collations'] ) ? (array) $cursor['collations'] : array(), self::$changed );
 
 		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 		$zip->close();
@@ -183,7 +224,7 @@ final class Sql_Import {
 	 * @return void
 	 */
 	private static function load_shared() {
-		foreach ( array( 'sitecarry-prefix.php', 'sitecarry-sql-reader.php' ) as $file ) {
+		foreach ( array( 'sitecarry-prefix.php', 'sitecarry-sql-reader.php', 'sitecarry-collation.php' ) as $file ) {
 			require_once SITECARRY_PLUGIN_DIR . 'includes/shared/' . $file;
 		}
 	}
@@ -282,6 +323,10 @@ final class Sql_Import {
 		// would only move the problem: names are capped at 64 characters, and a long
 		// one plus a prefix would fail the same way.
 		$statement = preg_replace( '/\bCONSTRAINT\s+`[^`]+`\s+(?=FOREIGN\s+KEY)/i', '', $statement );
+
+		// A package from MySQL 8 onto MariaDB, or the other way round, names
+		// collations this server has never heard of.
+		$statement = \Sitecarry_Collation::rewrite( $statement, (array) self::$supported, self::$changed );
 
 		$db->suppress_errors( true );
 		$result = $db->query( $statement ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- a statement from the package's own export, retargeted above and proven to stay inside the prefix this import owns.

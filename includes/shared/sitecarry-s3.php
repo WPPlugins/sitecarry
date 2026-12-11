@@ -187,6 +187,21 @@ class Sitecarry_S3 implements Sitecarry_Storage {
 		return '' === trim( $body ) ? 'no details returned.' : trim( substr( $body, 0, 200 ) );
 	}
 
+	/**
+	 * The machine-readable code of an S3 XML error, e.g. SignatureDoesNotMatch.
+	 *
+	 * @param string $body Response body.
+	 * @return string Empty when there is none.
+	 */
+	public static function error_code( $body ) {
+		return preg_match( '#<Code>(.*?)</Code>#s', (string) $body, $matches ) ? trim( $matches[1] ) : '';
+	}
+
+	/**
+	 * Error codes that mean the keys themselves are refused, not a passing fault.
+	 */
+	const AUTH_CODES = array( 'InvalidAccessKeyId', 'SignatureDoesNotMatch', 'AccessDenied', 'InvalidToken', 'ExpiredToken', 'AccountProblem' );
+
 	/* ===============================================================
 	 * Requests
 	 * ============================================================ */
@@ -273,13 +288,20 @@ class Sitecarry_S3 implements Sitecarry_Storage {
 		$response = Sitecarry_Http::request( strtoupper( $method ), $url, $signed_headers, $body );
 
 		if ( $response['code'] < 200 || $response['code'] > 299 ) {
-			throw new RuntimeException(
-				sprintf(
-					'Storage rejected the request (HTTP %d): %s',
-					$response['code'],
-					self::error_message( $response['body'] )
-				)
+			$code    = self::error_code( $response['body'] );
+			$message = sprintf(
+				'Storage rejected the request (HTTP %d%s): %s',
+				$response['code'],
+				'' !== $code ? ', ' . $code : '',
+				self::error_message( $response['body'] )
 			);
+
+			// A HEAD has no body to read a code from, so a bare 403 counts too.
+			if ( in_array( $code, self::AUTH_CODES, true ) || ( 403 === (int) $response['code'] && '' === $code ) ) {
+				throw new Sitecarry_Auth_Exception( $message );
+			}
+
+			throw new RuntimeException( $message );
 		}
 
 		return $response;
@@ -326,6 +348,29 @@ class Sitecarry_S3 implements Sitecarry_Storage {
 		$headers  = $response['headers'];
 
 		return isset( $headers['content-length'] ) ? (int) $headers['content-length'] : 0;
+	}
+
+	/**
+	 * What the destination holds under a key, for checking a copy after upload.
+	 *
+	 * The ETag of a single-request upload is the object's MD5; a multipart upload's
+	 * is the MD5 of its parts' MD5s with "-N" on the end. Encrypted buckets (SSE-KMS)
+	 * use neither, and the caller then falls back to the size.
+	 *
+	 * @param string $key Object key.
+	 * @return array{bytes:int,md5:string,etag:string}
+	 * @throws RuntimeException On failure.
+	 */
+	public function inspect( $key ) {
+		$response = $this->request( 'HEAD', $key );
+		$headers  = $response['headers'];
+		$etag     = isset( $headers['etag'] ) ? ( is_array( $headers['etag'] ) ? (string) reset( $headers['etag'] ) : (string) $headers['etag'] ) : '';
+
+		return array(
+			'bytes' => isset( $headers['content-length'] ) ? (int) $headers['content-length'] : 0,
+			'md5'   => '',
+			'etag'  => strtolower( trim( $etag, "\" \t" ) ),
+		);
 	}
 
 	/**

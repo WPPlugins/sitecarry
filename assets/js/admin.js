@@ -745,15 +745,82 @@
 				.then( function ( payload ) {
 					result.className = 'sitecarry-test-result is-good';
 					result.textContent = payload.message;
+					showSteps( result, payload, true );
 				} )
 				.catch( function ( error ) {
 					result.className = 'sitecarry-test-result is-bad';
 					result.textContent = error.message;
+					showSteps( result, error.data || {}, false );
 				} )
 				.then( function () {
 					button.disabled = false;
 				} );
 		} );
+	}
+
+	/**
+	 * Lists what a storage test did, step by step, under its one-line result.
+	 *
+	 * Built with textContent only: an error can quote whatever the server said.
+	 *
+	 * @param {Element} result  The one-line result.
+	 * @param {Object}  payload steps [{label, ok, ms}], error, advice.
+	 * @param {boolean} passed  Whether the test passed.
+	 */
+	function showSteps( result, payload, passed ) {
+		var old = result.parentNode.querySelector( '.sitecarry-test-steps' );
+
+		if ( old ) {
+			old.parentNode.removeChild( old );
+		}
+
+		if ( ! payload || ! payload.steps || ! payload.steps.length ) {
+			return;
+		}
+
+		var box  = document.createElement( 'div' );
+		var list = document.createElement( 'ul' );
+
+		box.className  = 'sitecarry-test-steps';
+		list.className = 'sitecarry-checks';
+
+		payload.steps.forEach( function ( step ) {
+			var item = document.createElement( 'li' );
+			var time = document.createElement( 'span' );
+
+			item.className = step.ok ? 'is-good' : 'is-bad';
+			item.appendChild( document.createTextNode( step.label ) );
+
+			if ( step.ok ) {
+				time.textContent = ( step.ms / 1000 ).toFixed( 1 ) + ' s';
+				item.appendChild( time );
+			}
+
+			list.appendChild( item );
+		} );
+
+		box.appendChild( list );
+
+		if ( ! passed && payload.error ) {
+			var said = document.createElement( 'p' );
+
+			said.className   = 'sitecarry-test-said';
+			said.textContent = payload.error;
+			box.appendChild( said );
+		}
+
+		if ( ! passed && payload.advice ) {
+			var fix    = document.createElement( 'p' );
+			var strong = document.createElement( 'strong' );
+
+			fix.className      = 'sitecarry-test-fix';
+			strong.textContent = data.i18n.howToFix + ' ';
+			fix.appendChild( strong );
+			fix.appendChild( document.createTextNode( payload.advice ) );
+			box.appendChild( fix );
+		}
+
+		result.parentNode.insertBefore( box, result.nextSibling );
 	}
 
 	// Only the chosen destination's fields are shown. They stay in the form either

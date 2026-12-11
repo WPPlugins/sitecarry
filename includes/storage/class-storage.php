@@ -116,6 +116,212 @@ final class Storage {
 	}
 
 	/**
+	 * The destination's name for people, without building a client (which can throw).
+	 *
+	 * @param string $provider drive, s3 or ftp; the configured one when empty.
+	 * @param string $endpoint S3 endpoint, when it is not Amazon's.
+	 * @return string
+	 */
+	public static function label_for( $provider = '', $endpoint = null ) {
+		$provider = '' !== (string) $provider ? (string) $provider : self::destination();
+
+		switch ( $provider ) {
+			case 'drive':
+				return 'Google Drive';
+			case 'ftp':
+				return 'FTP';
+			case 's3':
+				$endpoint = null === $endpoint ? (string) Settings::get( 's3_endpoint' ) : (string) $endpoint;
+
+				return '' === trim( $endpoint ) ? 'Amazon S3' : __( 'S3-compatible storage', 'sitecarry' );
+		}
+
+		return __( 'storage', 'sitecarry' );
+	}
+
+	/**
+	 * @return string The configured destination's name.
+	 */
+	public static function client_label() {
+		return self::label_for();
+	}
+
+	/** Size of the connection test's file: more than one part, as a real backup is. */
+	const TEST_BYTES = 12582912;
+
+	/**
+	 * Proves a destination the way a backup uses it: a file sent in pieces, read
+	 * back and compared, then deleted.
+	 *
+	 * Writing a nine-byte file proved the keys, not the upload: multipart and
+	 * resumable sessions are where real backups fail, and a test that never opens
+	 * one passes on a destination that cannot take a backup.
+	 *
+	 * @param object $client Storage client.
+	 * @return array{ok:bool,steps:array<int,array{label:string,ok:bool,ms:int}>,error:string,advice:string}
+	 */
+	public static function run_test( $client ) {
+		$steps   = array();
+		$error   = '';
+		$session = null;
+		$key     = $client->key_for( 'sitecarry-connection-test-' . bin2hex( random_bytes( 6 ) ) . '.bin' );
+		$final   = '';
+		$chunk   = max( 262144, (int) $client->chunk_size() );
+		$total   = self::TEST_BYTES;
+		$body    = random_bytes( $total );
+		$pieces  = (int) ceil( $total / $chunk );
+		$label   = '';
+
+		$step = static function ( $name, callable $work ) use ( &$steps ) {
+			$start = microtime( true );
+			$work();
+			$steps[] = array(
+				'label' => $name,
+				'ok'    => true,
+				'ms'    => (int) round( ( microtime( true ) - $start ) * 1000 ),
+			);
+		};
+
+		try {
+			$label = __( 'Signed in and opened an upload', 'sitecarry' );
+			$step(
+				$label,
+				static function () use ( $client, $key, $total, &$session ) {
+					$session = (string) $client->begin( $key, $total );
+				}
+			);
+
+			/* translators: 1: size, 2: number of pieces. */
+			$label = sprintf( _n( 'Uploaded a %1$s test file in %2$d piece', 'Uploaded a %1$s test file in %2$d pieces', $pieces, 'sitecarry' ), size_format( $total ), $pieces );
+			$step(
+				$label,
+				static function () use ( $client, $key, $total, $chunk, $body, &$session, &$final ) {
+					$receipts = array();
+
+					for ( $offset = 0, $number = 1; $offset < $total; $offset += $chunk, $number++ ) {
+						$receipt = (string) $client->send( $key, $session, $number, $offset, substr( $body, $offset, $chunk ), $total );
+
+						if ( '' !== $receipt ) {
+							$receipts[] = $receipt;
+						}
+					}
+
+					$final   = (string) $client->complete( $key, $session, $receipts, $total );
+					$session = null;
+				}
+			);
+
+			$label = __( 'Read it back: the size and checksum match', 'sitecarry' );
+			$note  = '';
+			$step(
+				$label,
+				static function () use ( $client, $body, $total, &$final, &$note ) {
+					$parts = '';
+
+					for ( $offset = 0; $offset < $total; $offset += \Dotance\Sitecarry\Remote_Check::PART ) {
+						$parts .= md5( substr( $body, $offset, \Dotance\Sitecarry\Remote_Check::PART ), true );
+					}
+
+					$package = array(
+						'bytes'   => $total,
+						'md5'     => md5( $body ),
+						's3_etag' => md5( $parts ) . '-' . (int) ( strlen( $parts ) / 16 ),
+					);
+					$remote  = method_exists( $client, 'inspect' ) ? (array) $client->inspect( $final ) : array( 'bytes' => -1 );
+					$state   = \Dotance\Sitecarry\Remote_Check::compare( $package, $remote );
+
+					if ( \Dotance\Sitecarry\Remote_Check::MISMATCH === $state ) {
+						throw new \RuntimeException( __( 'What arrived is not what was sent: the size or checksum differs.', 'sitecarry' ) );
+					}
+
+					if ( \Dotance\Sitecarry\Remote_Check::SIZE === $state ) {
+						$note = __( 'Read it back: the size matches (this destination reports no checksum)', 'sitecarry' );
+					}
+
+					if ( \Dotance\Sitecarry\Remote_Check::UNKNOWN === $state ) {
+						$note = __( 'Read it back: this destination would not say what it holds', 'sitecarry' );
+					}
+				}
+			);
+
+			if ( '' !== $note ) {
+				$steps[ count( $steps ) - 1 ]['label'] = $note;
+			}
+
+			$label = __( 'Deleted it again, so old backups can be pruned', 'sitecarry' );
+			$step(
+				$label,
+				static function () use ( $client, &$final ) {
+					$client->delete( $final );
+					$final = '';
+				}
+			);
+		} catch ( \RuntimeException $e ) {
+			$error   = $e->getMessage();
+			$steps[] = array(
+				'label' => $label,
+				'ok'    => false,
+				'ms'    => 0,
+			);
+
+			// Leave nothing half-made behind.
+			if ( null !== $session ) {
+				$client->abort( $key, $session );
+			}
+
+			if ( '' !== $final ) {
+				try {
+					$client->delete( $final );
+				} catch ( \RuntimeException $ignored ) {
+					unset( $ignored );
+				}
+			}
+		}
+
+		return array(
+			'ok'     => '' === $error,
+			'steps'  => $steps,
+			'error'  => $error,
+			'advice' => '' === $error ? '' : self::advice( $error ),
+		);
+	}
+
+	/**
+	 * What to do about an error a destination gave, in plain words.
+	 * Pure, so it is testable.
+	 *
+	 * @param string $error The error.
+	 * @return string Advice, or an empty string when there is nothing better to say.
+	 */
+	public static function advice( $error ) {
+		$rules = array(
+			'SignatureDoesNotMatch'        => __( 'The secret key does not belong to this access key. Paste the secret again: a space at either end is enough to break it.', 'sitecarry' ),
+			'InvalidAccessKeyId'           => __( 'The service does not know this access key. Check it, and for S3-compatible storage check the endpoint: a key from one service does not work at another.', 'sitecarry' ),
+			'AccessDenied'                 => __( 'The key is valid but not allowed to do this. It needs to write, read and delete objects in this bucket (s3:PutObject, s3:GetObject, s3:DeleteObject).', 'sitecarry' ),
+			'NoSuchBucket'                 => __( 'There is no bucket of that name here. Check the spelling, the region and, for S3-compatible storage, the endpoint.', 'sitecarry' ),
+			'AuthorizationHeaderMalformed' => __( 'The region does not match the bucket. Use the bucket\'s own region (Cloudflare R2 uses auto).', 'sitecarry' ),
+			'PermanentRedirect'            => __( 'The region does not match the bucket. Use the bucket\'s own region (Cloudflare R2 uses auto).', 'sitecarry' ),
+			'RequestTimeTooSkewed'         => __( 'This server\'s clock is more than 15 minutes out, so the service refuses its signatures. Ask the host to correct the time.', 'sitecarry' ),
+			'invalid_grant'                => __( 'Google no longer accepts this connection. Connect Google Drive again.', 'sitecarry' ),
+			'refused the stored connection' => __( 'Google no longer accepts this connection. Connect Google Drive again.', 'sitecarry' ),
+			'could not be refreshed'       => __( 'Google no longer accepts this connection. Connect Google Drive again.', 'sitecarry' ),
+			'storageQuotaExceeded'         => __( 'Google Drive is full. Free some space in the Google account, or choose another destination.', 'sitecarry' ),
+			'rateLimitExceeded'            => __( 'Google is limiting requests for a moment. Try again in a minute.', 'sitecarry' ),
+			'rejected that username or password' => __( 'Check the FTP username and password. Some hosts want the full address as the username (name@example.com).', 'sitecarry' ),
+			'Could not reach the FTP server' => __( 'Nothing answered at this address and port. Check the host and port; some hosts only allow FTP from addresses you list with them.', 'sitecarry' ),
+			'could not write to that folder' => __( 'Signed in, but the folder cannot be written to. Check the path and its permissions.', 'sitecarry' ),
+		);
+
+		foreach ( $rules as $needle => $advice ) {
+			if ( false !== stripos( (string) $error, $needle ) ) {
+				return $advice;
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * Assembles the configuration for the chosen destination.
 	 *
 	 * Secrets may come from wp-config.php constants instead of the database. That

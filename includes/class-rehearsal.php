@@ -369,12 +369,14 @@ final class Rehearsal {
 		$cursor = array(
 			'offset'     => (int) $state['sql_offset'],
 			'statements' => (int) $state['statements'],
+			'collations' => isset( $state['collations'] ) ? (array) $state['collations'] : array(),
 		);
 
 		$result = Sql_Import::tick( $path, $cursor, $budget, (string) $state['origin'], (string) $state['prefix'] );
 
 		$state['sql_offset'] = $cursor['offset'];
 		$state['statements'] = $cursor['statements'];
+		$state['collations'] = $cursor['collations'];
 
 		if ( '' !== $result['error'] ) {
 			return self::record( $state, 'L3', false, $result['error'], 'done' );
@@ -390,17 +392,29 @@ final class Rehearsal {
 			return self::record( $state, 'L3', false, __( 'The imported tables could not be moved onto the rehearsal prefix.', 'sitecarry' ), 'done' );
 		}
 
-		return self::record(
-			$state,
-			'L3',
-			true,
-			sprintf(
-				/* translators: %s: number of SQL statements. */
-				__( '%s statements imported.', 'sitecarry' ),
-				number_format_i18n( $cursor['statements'] )
-			),
-			'rows'
+		$detail = sprintf(
+			/* translators: %s: number of SQL statements. */
+			__( '%s statements imported.', 'sitecarry' ),
+			number_format_i18n( $cursor['statements'] )
 		);
+
+		// A package from a different kind of database server: the same change a real
+		// restore would make, proven here first.
+		if ( ! empty( $cursor['collations'] ) ) {
+			$pairs = array();
+
+			foreach ( (array) $cursor['collations'] as $from => $to ) {
+				$pairs[] = $from . ' → ' . $to;
+			}
+
+			$detail .= ' ' . sprintf(
+				/* translators: %s: list of collation changes. */
+				__( 'Collations this server does not have were changed: %s.', 'sitecarry' ),
+				implode( ', ', $pairs )
+			);
+		}
+
+		return self::record( $state, 'L3', true, $detail, 'rows' );
 	}
 	/**
 	 * L4 — the imported tables hold the rows the manifest recorded.

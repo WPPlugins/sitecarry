@@ -2877,3 +2877,257 @@
 	color: var(--scy-accent-dark);
 	white-space: nowrap;
 }
+
+/* ---------- 1.42: the trust pack ---------- */
+
+/* Storage that stopped working. */
+.sitecarry-problem {
+	align-items: center;
+	margin: 0 0 22px;
+}
+
+.sitecarry-problem > div {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.sitecarry-problem strong {
+	display: block;
+	margin-bottom: 2px;
+}
+
+.sitecarry-problem-said {
+	display: block;
+	margin-top: 8px;
+	padding: 6px 8px;
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.6);
+	font-family: var(--scy-mono);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.sitecarry-problem-fix {
+	display: block;
+	margin-top: 8px;
+	font-weight: 600;
+}
+
+/* A package that is complete but left something out. */
+.sitecarry-tag.is-warn-strong {
+	background: var(--scy-warn-tint);
+	color: var(--scy-warn);
+}
+
+/* What is inside a package. */
+.sitecarry-report {
+	grid-column: 1 / -1;
+	margin: 0;
+	padding: 0;
+	border-radius: 12px;
+	background: var(--scy-soft);
+	border: 1px solid var(--scy-line-soft);
+}
+
+.sitecarry-report summary {
+	padding: 10px 16px;
+	cursor: pointer;
+	color: var(--scy-accent-dark);
+	font-size: 13px;
+	font-weight: 700;
+}
+
+.sitecarry-report[open] summary {
+	border-bottom: 1px solid var(--scy-line-soft);
+}
+
+.sitecarry-report-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px 18px;
+	margin: 0;
+	padding: 14px 16px;
+}
+
+.sitecarry-report-grid div {
+	min-width: 0;
+}
+
+.sitecarry-report-grid dt {
+	color: var(--scy-faint);
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.sitecarry-report-grid dd {
+	margin: 2px 0 0;
+	font-size: 13.5px;
+	font-weight: 700;
+}
+
+.sitecarry-report-grid dd small {
+	display: block;
+	color: var(--scy-mute);
+	font-family: var(--scy-mono);
+	font-size: 11.5px;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.sitecarry-report-warn {
+	margin: 0 16px 16px;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: var(--scy-warn-tint);
+	color: #5e3d00;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.sitecarry-report-warn strong {
+	display: block;
+	margin-bottom: 4px;
+}
+
+.sitecarry-report-warn ul {
+	margin: 6px 0 0;
+	padding-left: 18px;
+	font-family: var(--scy-mono);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+/* Space on this server. */
+.sitecarry-space {
+	margin-bottom: 20px;
+}
+
+.sitecarry-space-total {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+	margin: 2px 0 10px;
+}
+
+.sitecarry-space-total strong {
+	font-size: 24px;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+}
+
+.sitecarry-space-total span {
+	color: var(--scy-mute);
+	font-size: 13px;
+}
+
+.sitecarry-space-bar {
+	display: flex;
+	height: 10px;
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--scy-line-soft);
+}
+
+.sitecarry-space-bar i {
+	display: block;
+	height: 100%;
+}
+
+.sitecarry-space-bar .is-packages,
+.sitecarry-swatch.is-packages {
+	background: var(--scy-accent);
+}
+
+.sitecarry-space-bar .is-site,
+.sitecarry-swatch.is-site {
+	background: #9fb7bf;
+}
+
+.sitecarry-swatch.is-free {
+	background: var(--scy-line-soft);
+	box-shadow: inset 0 0 0 1px var(--scy-field);
+}
+
+.sitecarry-space-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	margin: 14px 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: 13px;
+}
+
+.sitecarry-space-rows li {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.sitecarry-space-rows li b {
+	margin-left: auto;
+	font-family: var(--scy-mono);
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.sitecarry-swatch {
+	width: 10px;
+	height: 10px;
+	flex-shrink: 0;
+	border-radius: 3px;
+}
+
+.sitecarry-space-note {
+	margin: 14px 0 0;
+	padding-top: 12px;
+	border-top: 1px solid var(--scy-line-soft);
+	color: var(--scy-mute);
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+
+/* Test connection, step by step. */
+.sitecarry-test-steps {
+	margin: 12px 0 0;
+	padding: 14px 16px;
+	border-radius: 12px;
+	border: 1px solid var(--scy-line);
+	background: var(--scy-soft);
+}
+
+.sitecarry-test-steps .sitecarry-checks span {
+	margin-left: auto;
+	padding-left: 12px;
+	color: var(--scy-faint);
+	font-family: var(--scy-mono);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.sitecarry-test-said {
+	margin: 12px 0 0;
+	font-family: var(--scy-mono);
+	font-size: 12px;
+	color: var(--scy-bad);
+	overflow-wrap: anywhere;
+}
+
+.sitecarry-test-fix {
+	margin: 10px 0 0;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: #fff;
+	border: 1px solid var(--scy-line);
+	font-size: 13px;
+	line-height: 1.55;
+}
+
+@media (max-width: 960px) {
+	.sitecarry-report-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}

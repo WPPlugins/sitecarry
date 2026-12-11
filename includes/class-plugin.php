@@ -30,6 +30,8 @@ final class Plugin {
 		// The tables a finished restore replaced, once they are old enough.
 		add_action( Background::WATCHDOG, array( Restore::class, 'sweep' ) );
 		add_action( Background::WATCHDOG, array( Restore::class, 'sweep_parts' ) );
+		// Once an hour: a late backup, and what stopped backups left on disk.
+		Health::init();
 
 		// Always loaded: cron and the loopback runner are not admin requests, and a
 		// background backup has to keep going with nobody logged in.

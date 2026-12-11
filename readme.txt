@@ -2,9 +2,9 @@
 Contributors: dotance
 Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.41.0
+Stable tag: 1.42.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -493,6 +493,16 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.42.0 =
+* New: after every upload Sitecarry asks the destination what it now holds and compares it with the package: size and checksum on Google Drive and Amazon S3, size on FTP. A copy that does not match is deleted, reported, and not counted as an off-site copy. Packages say "Checked on Google Drive".
+* New: Test connection now uploads a 12 MB file in pieces, the way a real backup goes up, reads it back to compare, deletes it, and shows each step. When it fails it says what to do, in plain words (a wrong secret key, the wrong region, a removed Google sign-in, an FTP password).
+* New: when storage stops accepting Sitecarry (Google sign-in removed, S3 keys refused, FTP login failing), the Backups and Storage screens say so with a Reconnect button, and one message is sent at once instead of at the next failed backup. Google Drive's "too many requests" answers are waited out and retried.
+* New: one message when a scheduled backup is late (daily: no backup for 2 days, weekly: 9 days), then quiet until a backup works again. Both new alerts can be switched off under Notifications.
+* New: every package has a "What is inside" report: tables, files, what was left out and why, and its checksum. A package that left a file out says "Done, with 1 warning".
+* New: a Space card shows what the packages, the site and the free space on the server come to. Settings can cap the packages at a number of gigabytes, whole sets at a time, never the newest. A backup that would leave less than 1 GB free does not start; on shared hosting, which does not report the space a plan has left, the size limit is checked instead. Files left by a backup that stopped are cleared a day later.
+* New: a package from MySQL 8 restores onto MariaDB, and the other way round. Collations the new server does not have (utf8mb4_0900_ai_ci, utf8mb4_uca1400_ai_ci) are changed to the closest one it has, in the Restore tab, the installer and the rehearsal; the Restore tab names them before the import starts.
+* Tested with WordPress 7.2.
 
 = 1.41.0 =
 * New: with storage set up, Create backup first asks where this backup should go: this server and your storage (the usual, what the Storage settings say), or this server only, with nothing uploaded. Scheduled backups always follow the Storage settings.

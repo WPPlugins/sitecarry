@@ -211,7 +211,30 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 			 * The question this screen exists to answer, before anything else: is this
 			 * site protected right now? One sentence, then five facts.
 			 */
-			?>
+
+			// Storage that stopped working outranks everything below it: every backup
+			// from now on stays on this server until it is fixed.
+			$storage_problem = \Dotance\Sitecarry\Health::storage_problem();
+
+			if ( $storage_problem ) :
+				?>
+				<div class="sitecarry-callout is-bad sitecarry-problem" role="alert">
+					<?php Icons::render( 'cloud', 20 ); ?>
+					<div>
+						<strong><?php echo esc_html( \Dotance\Sitecarry\Health::storage_headline( (string) $storage_problem['kind'], (string) $storage_problem['label'] ) ); ?></strong>
+						<?php
+						echo esc_html(
+							\Dotance\Sitecarry\Health::AUTH === $storage_problem['kind']
+								? __( 'New backups stay on this server until you connect again. Afterwards, send them from their menu.', 'sitecarry' )
+								: __( 'That copy was not counted. The backup here is fine; send it again from its menu.', 'sitecarry' )
+						);
+						?>
+					</div>
+					<a class="sitecarry-btn sitecarry-btn-primary sitecarry-btn-sm" href="<?php echo esc_url( admin_url( 'admin.php?page=sitecarry-storage' ) ); ?>">
+						<?php echo esc_html( 'drive' === Storage::destination() ? __( 'Reconnect Google Drive', 'sitecarry' ) : __( 'Open Storage', 'sitecarry' ) ); ?>
+					</a>
+				</div>
+			<?php endif; ?>
 			<section class="sitecarry-card sitecarry-hero <?php echo Protection::OK === $protect ? 'is-ok' : 'is-warn'; ?>">
 				<div class="sitecarry-hero-state">
 					<span class="sitecarry-hero-icon"><?php Icons::render( Protection::OK === $protect ? 'shield' : 'alert', 28, 2 ); ?></span>
@@ -368,13 +391,38 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 					// Files the backup could not hold: too big for one request, or one that
 					// kept stopping the job. Said on the card, because a backup that is
 					// quietly missing a file is worse than one that says so.
-					$left_out = array();
+					// What the package report lists. Symlinks and files deleted while the
+					// backup ran are by design, not something to worry about; the rest are.
+					$skip_words = array(
+						'too-large'         => __( 'larger than the size limit', 'sitecarry' ),
+						'failed-repeatedly' => __( 'stopped the backup twice', 'sitecarry' ),
+						'unreadable-dir'    => __( 'folder could not be read', 'sitecarry' ),
+						'unreadable-file'   => __( 'could not be read', 'sitecarry' ),
+						'unsupported-name'  => __( 'a name a zip cannot hold', 'sitecarry' ),
+						'vanished'          => __( 'deleted while the backup ran', 'sitecarry' ),
+						'symlink'           => __( 'a link, not a file', 'sitecarry' ),
+					);
+					$benign     = array( 'vanished', 'symlink' );
+					$problems   = array();
+					$skipped_ok = 0;
 
-					foreach ( (array) ( isset( $manifest['files']['skipped'] ) ? $manifest['files']['skipped'] : array() ) as $skipped ) {
-						if ( isset( $skipped['reason'], $skipped['path'] ) && in_array( $skipped['reason'], array( 'too-large', 'failed-repeatedly' ), true ) ) {
-							$left_out[] = $skipped['path'] . ( ! empty( $skipped['bytes'] ) ? ' (' . Plugin::format_bytes( (int) $skipped['bytes'] ) . ')' : '' );
+					foreach ( (array) ( $manifest['files']['skipped'] ?? array() ) as $skipped ) {
+						$reason = (string) ( $skipped['reason'] ?? '' );
+
+						if ( in_array( $reason, $benign, true ) ) {
+							++$skipped_ok;
+							continue;
 						}
+
+						$problems[] = (string) ( $skipped['path'] ?? '' ) . ' — ' . ( $skip_words[ $reason ] ?? $reason ) . ( ! empty( $skipped['bytes'] ) ? ' · ' . Plugin::format_bytes( (int) $skipped['bytes'] ) : '' );
 					}
+
+					$checked    = isset( $manifest['remote']['checked'] ) ? (array) $manifest['remote']['checked'] : array();
+					$dest_name  = Storage::label_for( (string) ( $manifest['remote']['provider'] ?? '' ), isset( $manifest['remote']['endpoint'] ) ? (string) $manifest['remote']['endpoint'] : null );
+					$excluded   = count( (array) ( $manifest['options']['exclude'] ?? array() ) );
+					$db_tables  = count( (array) ( $manifest['database']['tables'] ?? array() ) );
+					$db_bytes   = (int) ( $manifest['database']['bytes'] ?? 0 );
+					$sha        = (string) ( $manifest['archive']['sha256'] ?? '' );
 
 					$warnings = array();
 
@@ -413,20 +461,16 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 								&middot; <?php echo esc_html( isset( $manifest['site']['home_url'] ) ? $manifest['site']['home_url'] : '' ); ?>
 							</div>
 
-							<?php if ( $left_out ) : ?>
-								<p class="sitecarry-hint is-bad">
-									<?php
-									printf(
-										/* translators: 1: number of files, 2: the first few file names with their sizes. */
-										esc_html( _n( '%1$d file is not in this backup, because it was too large to write: %2$s. Change the limit in Settings, or back that file up some other way.', '%1$d files are not in this backup, because they were too large to write: %2$s. Change the limit in Settings, or back them up some other way.', count( $left_out ), 'sitecarry' ) ),
-										(int) count( $left_out ),
-										esc_html( implode( ', ', array_slice( $left_out, 0, 3 ) ) . ( count( $left_out ) > 3 ? ', …' : '' ) )
-									);
-									?>
-								</p>
-							<?php endif; ?>
-
 							<div class="sitecarry-package-tags">
+								<?php if ( $problems ) : ?>
+									<span class="sitecarry-tag is-warn-strong">
+										<?php Icons::render( 'alert', 12, 2.4 ); ?>
+										<?php
+										/* translators: %d: number of warnings. */
+										echo esc_html( sprintf( _n( 'Done, with %d warning', 'Done, with %d warnings', count( $problems ), 'sitecarry' ), count( $problems ) ) );
+										?>
+									</span>
+								<?php endif; ?>
 								<?php if ( $rehearsal ) : ?>
 									<span class="sitecarry-tag <?php echo empty( $rehearsal['passed'] ) ? 'sitecarry-tag-bad is-bad' : 'sitecarry-tag-good is-good'; ?>">
 										<?php Icons::render( empty( $rehearsal['passed'] ) ? 'alert' : 'check', 12, 2.6 ); ?>
@@ -443,7 +487,21 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 								<?php endif; ?>
 
 								<?php if ( ! empty( $manifest['remote']['key'] ) ) : ?>
-									<?php if ( $on_server ) : ?>
+									<?php if ( $on_server && in_array( (string) ( $checked['state'] ?? '' ), array( 'match', 'size' ), true ) ) : ?>
+										<?php
+										$checked_title = 'match' === $checked['state']
+											/* translators: 1: destination name, 2: date. */
+											? sprintf( __( 'Size and checksum of the copy on %1$s matched this package (%2$s).', 'sitecarry' ), $dest_name, wp_date( $format, (int) strtotime( (string) ( $checked['at'] ?? '' ) ) ) )
+											/* translators: 1: destination name, 2: date. */
+											: sprintf( __( 'The size of the copy on %1$s matched this package (%2$s). This destination reports no checksum.', 'sitecarry' ), $dest_name, wp_date( $format, (int) strtotime( (string) ( $checked['at'] ?? '' ) ) ) );
+										?>
+										<span class="sitecarry-tag is-good" title="<?php echo esc_attr( $checked_title ); ?>"><?php Icons::render( 'cloud', 12, 2.4 ); ?>
+											<?php
+											/* translators: %s: destination name. */
+											echo esc_html( sprintf( __( 'Checked on %s', 'sitecarry' ), $dest_name ) );
+											?>
+										</span>
+									<?php elseif ( $on_server ) : ?>
 										<span class="sitecarry-tag is-good"><?php Icons::render( 'cloud', 12, 2.4 ); ?><?php esc_html_e( 'Copy off-site', 'sitecarry' ); ?></span>
 									<?php else : ?>
 										<span class="sitecarry-tag is-warn" title="<?php esc_attr_e( 'The archive is no longer on this server. Restore downloads it from storage first.', 'sitecarry' ); ?>"><?php Icons::render( 'cloud', 12, 2.4 ); ?><?php esc_html_e( 'Off-site only', 'sitecarry' ); ?></span>
@@ -551,6 +609,87 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 						</div>
 
 						<p class="sitecarry-verify-result" role="status" aria-live="polite" hidden></p>
+
+						<details class="sitecarry-report"<?php echo $problems ? ' open' : ''; ?>>
+							<summary><?php esc_html_e( 'What is inside this package', 'sitecarry' ); ?></summary>
+							<dl class="sitecarry-report-grid">
+								<div>
+									<dt><?php esc_html_e( 'Database', 'sitecarry' ); ?></dt>
+									<dd>
+										<?php
+										/* translators: %s: number of tables. */
+										echo esc_html( sprintf( _n( '%s table', '%s tables', $db_tables, 'sitecarry' ), number_format_i18n( $db_tables ) ) . ( $db_bytes > 0 ? ' · ' . Plugin::format_bytes( $db_bytes ) : '' ) );
+										?>
+										<small><?php echo esc_html( (string) ( $manifest['database']['prefix'] ?? '' ) . ' · ' . (string) ( $manifest['database']['charset'] ?? '' ) ); ?></small>
+									</dd>
+								</div>
+								<div>
+									<dt><?php esc_html_e( 'Files', 'sitecarry' ); ?></dt>
+									<dd>
+										<?php
+										echo esc_html(
+											'incremental' === $package_type
+												/* translators: 1: changed files, 2: their size. */
+												? sprintf( __( '%1$s changed · %2$s', 'sitecarry' ), number_format_i18n( (int) ( $manifest['files']['archived'] ?? 0 ) ), Plugin::format_bytes( (int) ( $manifest['files']['archived_bytes'] ?? 0 ) ) )
+												/* translators: 1: number of files, 2: their size. */
+												: sprintf( __( '%1$s files · %2$s', 'sitecarry' ), $files, Plugin::format_bytes( (int) ( $manifest['files']['bytes'] ?? 0 ) ) )
+										);
+										?>
+										<small><?php esc_html_e( 'wp-config.php kept out, as always', 'sitecarry' ); ?></small>
+									</dd>
+								</div>
+								<div>
+									<dt><?php esc_html_e( 'Left out', 'sitecarry' ); ?></dt>
+									<dd>
+										<?php
+										/* translators: %d: number of excluded paths. */
+										echo esc_html( sprintf( _n( '%d path on the exclude list', '%d paths on the exclude list', $excluded, 'sitecarry' ), $excluded ) );
+										?>
+										<small>
+											<?php
+											echo esc_html(
+												$skipped_ok > 0
+													/* translators: %d: number of files. */
+													? sprintf( _n( 'and %d link or file deleted while it ran', 'and %d links or files deleted while it ran', $skipped_ok, 'sitecarry' ), $skipped_ok )
+													: __( 'cache, other backup plugins, your own lines', 'sitecarry' )
+											);
+											?>
+										</small>
+									</dd>
+								</div>
+								<div>
+									<dt><?php esc_html_e( 'Checksum', 'sitecarry' ); ?></dt>
+									<dd>
+										SHA-256
+										<small><?php echo esc_html( '' !== $sha ? substr( $sha, 0, 8 ) . ' … ' . substr( $sha, -8 ) : __( 'too large to hash in one request', 'sitecarry' ) ); ?></small>
+									</dd>
+								</div>
+							</dl>
+							<?php if ( $problems ) : ?>
+								<div class="sitecarry-report-warn">
+									<strong>
+										<?php
+										/* translators: %d: number of files. */
+										echo esc_html( sprintf( _n( '%d file is not in this package:', '%d files are not in this package:', count( $problems ), 'sitecarry' ), count( $problems ) ) );
+										?>
+									</strong>
+									<?php esc_html_e( 'Everything else is. A file over the size limit can be let in by raising the limit under Settings.', 'sitecarry' ); ?>
+									<ul>
+										<?php foreach ( array_slice( $problems, 0, 10 ) as $problem ) : ?>
+											<li><?php echo esc_html( $problem ); ?></li>
+										<?php endforeach; ?>
+										<?php if ( count( $problems ) > 10 ) : ?>
+											<li>
+												<?php
+												/* translators: %d: number of further files. */
+												echo esc_html( sprintf( __( '… and %d more', 'sitecarry' ), count( $problems ) - 10 ) );
+												?>
+											</li>
+										<?php endif; ?>
+									</ul>
+								</div>
+							<?php endif; ?>
+						</details>
 					</li>
 				<?php endforeach; ?>
 				</ul>
@@ -606,6 +745,90 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 				}
 				?>
 				<div class="sitecarry-side">
+				<?php
+				$space = \Dotance\Sitecarry\Health::space( $packages );
+				// The free part is drawn at most four times the used parts, so a large disk
+				// cannot shrink them to nothing; with no real free space, only they are drawn.
+				$used  = $space['packages'] + $space['site'];
+				$scale = max( 1, $used + min( (int) $space['free'], 4 * max( 1, $used ) ) );
+				?>
+				<section class="sitecarry-card sitecarry-space">
+					<header class="sitecarry-card-head">
+						<h2><?php esc_html_e( 'Space on this server', 'sitecarry' ); ?></h2>
+						<a class="sitecarry-card-meta sitecarry-push" href="<?php echo esc_url( admin_url( 'admin.php?page=sitecarry-settings' ) ); ?>"><?php esc_html_e( 'Limits', 'sitecarry' ); ?></a>
+					</header>
+					<div class="sitecarry-space-total">
+						<strong><?php echo esc_html( Plugin::format_bytes( $space['packages'] ) ); ?></strong>
+						<span>
+							<?php
+							echo esc_html(
+								$space['limit'] > 0
+									/* translators: 1: number of packages, 2: size limit. */
+									? sprintf( _n( 'used by %1$d package, of a %2$s limit', 'used by %1$d packages, of a %2$s limit', $space['count'], 'sitecarry' ), $space['count'], Plugin::format_bytes( $space['limit'] ) )
+									/* translators: %d: number of packages. */
+									: sprintf( _n( 'used by %d package', 'used by %d packages', $space['count'], 'sitecarry' ), $space['count'] )
+							);
+							?>
+						</span>
+					</div>
+					<?php if ( $used > 0 ) : ?>
+						<div class="sitecarry-space-bar" role="img" aria-label="<?php echo esc_attr( sprintf( /* translators: 1: packages, 2: site. */ __( 'Packages %1$s, the site itself %2$s', 'sitecarry' ), Plugin::format_bytes( $space['packages'] ), Plugin::format_bytes( $space['site'] ) ) ); ?>">
+							<i class="is-packages" style="width: <?php echo esc_attr( (string) max( 0.5, round( 100 * $space['packages'] / $scale, 1 ) ) ); ?>%"></i>
+							<i class="is-site" style="width: <?php echo esc_attr( (string) round( 100 * $space['site'] / $scale, 1 ) ); ?>%"></i>
+						</div>
+					<?php endif; ?>
+					<ul class="sitecarry-space-rows">
+						<li><span class="sitecarry-swatch is-packages"></span><?php esc_html_e( 'Backup packages', 'sitecarry' ); ?><b><?php echo esc_html( Plugin::format_bytes( $space['packages'] ) ); ?></b></li>
+						<li><span class="sitecarry-swatch is-site"></span><?php esc_html_e( 'The site itself', 'sitecarry' ); ?><b><?php echo esc_html( Plugin::format_bytes( $space['site'] ) ); ?></b></li>
+						<li><span class="sitecarry-swatch is-free"></span><?php esc_html_e( 'Free for this site', 'sitecarry' ); ?><b>
+							<?php
+							if ( null !== $space['free'] ) {
+								echo esc_html( Plugin::format_bytes( (int) $space['free'] ) );
+							} else {
+								echo esc_html( $space['shared'] ? __( 'not reported', 'sitecarry' ) : __( 'host does not say', 'sitecarry' ) );
+							}
+							?>
+						</b></li>
+					</ul>
+					<p class="sitecarry-space-note">
+						<?php
+						if ( $space['next'] > 0 && null !== $space['free'] ) {
+							echo esc_html(
+								\Dotance\Sitecarry\Health::fits( $space['next'], $space['free'] )
+									/* translators: %s: estimated size. */
+									? sprintf( __( 'The next backup needs about %s: there is room.', 'sitecarry' ), Plugin::format_bytes( $space['next'] ) )
+									/* translators: %s: estimated size. */
+									: sprintf( __( 'The next backup needs about %s, which would leave less than 1 GB free.', 'sitecarry' ), Plugin::format_bytes( $space['next'] ) )
+							);
+							echo ' ';
+						}
+
+						// Shared hosting reports the whole server's disk, not what the plan allows.
+						if ( $space['shared'] ) {
+							echo esc_html(
+								$space['limit'] > 0
+									/* translators: %s: the size limit. */
+									? sprintf( __( 'This host reports its whole shared disk, not the space your plan has left, so Sitecarry goes by your %s limit. Your plan\'s space is shown in your hosting panel.', 'sitecarry' ), Plugin::format_bytes( $space['limit'] ) )
+									: __( 'This host reports its whole shared disk, not the space your plan has left. Set a size limit under Settings to keep backups from filling your plan; its space is shown in your hosting panel.', 'sitecarry' )
+							);
+							echo ' ';
+						}
+
+						if ( $space['cleaned'] ) {
+							echo esc_html(
+								sprintf(
+									/* translators: 1: size freed, 2: date. */
+									__( 'Leftovers from stopped backups are cleared on their own; the last clean-up freed %1$s on %2$s.', 'sitecarry' ),
+									Plugin::format_bytes( (int) $space['cleaned']['bytes'] ),
+									wp_date( 'j M', (int) $space['cleaned']['at'] )
+								)
+							);
+						} else {
+							esc_html_e( 'Leftovers from stopped backups are cleared on their own.', 'sitecarry' );
+						}
+						?>
+					</p>
+				</section>
 				<section class="sitecarry-card sitecarry-history">
 					<header class="sitecarry-card-head">
 						<h2><?php esc_html_e( 'Recent activity', 'sitecarry' ); ?></h2>
@@ -635,6 +858,11 @@ $email_to = '' !== trim( (string) $settings['notify_email'] ) ? (string) $settin
 								'deleted'   => __( 'Deleted', 'sitecarry' ),
 								'sent'      => __( 'Sent to storage', 'sitecarry' ),
 								'restore'   => $entry['ok'] ? __( 'Site restored', 'sitecarry' ) : __( 'Restore failed', 'sitecarry' ),
+								'storage'   => $entry['ok'] ? __( 'Storage working again', 'sitecarry' ) : __( 'Storage stopped working', 'sitecarry' ),
+								'checked'   => $entry['ok'] ? __( 'Copy checked', 'sitecarry' ) : __( 'Copy did not match', 'sitecarry' ),
+								'late'      => __( 'Backup is late', 'sitecarry' ),
+								'cleaned'   => __( 'Cleaned up', 'sitecarry' ),
+								'space'     => __( 'Backup not started', 'sitecarry' ),
 							);
 
 							$kind  = isset( $kinds[ $entry['kind'] ] ) ? $kinds[ $entry['kind'] ] : $entry['kind'];
