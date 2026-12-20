@@ -51,6 +51,30 @@ final class Step_Finalize implements Step_Interface {
 			}
 		}
 
+		// The manifest is the last thing this step writes, so its presence means an
+		// earlier run sealed the package and was killed before the tick's state
+		// reached disk. Re-sealing a sealed archive would corrupt it; what is left
+		// to do is only to report the result it already recorded.
+		if ( is_readable( $target ) && ! is_readable( $sql ) ) {
+			$sealed = json_decode( (string) file_get_contents( $target ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file.
+
+			if ( is_array( $sealed ) && isset( $sealed['archive']['bytes'] ) ) {
+				$job->set(
+					'result',
+					array(
+						'bytes'  => (int) $sealed['archive']['bytes'],
+						'files'  => isset( $sealed['files']['count'] ) ? (int) $sealed['files']['count'] : 0,
+						'sha256' => $sealed['archive']['sha256'] ?? null,
+					)
+				);
+
+				/** This hook is documented below; retention listening to it is idempotent. */
+				do_action( 'sitecarry_package_complete', $job->id(), $archive, $sealed );
+
+				return true;
+			}
+		}
+
 		// The passphrase authorises this package's restore installer. Only its hash
 		// goes into the package; the passphrase stays here, on the origin server.
 		$passphrase = \Dotance\Sitecarry\Secret::generate();
@@ -115,6 +139,20 @@ final class Step_Finalize implements Step_Interface {
 			wp_json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES )
 		);
 
+		$job->set(
+			'result',
+			array(
+				'bytes'  => $size,
+				'files'  => isset( $manifest['files']['count'] ) ? $manifest['files']['count'] : 0,
+				'sha256' => $manifest['archive']['sha256'],
+			)
+		);
+
+		// Saved before anything below is destroyed. The runner saves only when the
+		// whole tick ends; a kill between the deletions and that save would leave a
+		// state that re-runs this step against inputs that no longer exist.
+		$job->save();
+
 		// The SQL dump now lives inside the archive; a second plain copy would double
 		// the disk cost and expose the database twice.
 		//
@@ -128,15 +166,6 @@ final class Step_Finalize implements Step_Interface {
 				wp_delete_file( $temp );
 			}
 		}
-
-		$job->set(
-			'result',
-			array(
-				'bytes'  => $size,
-				'files'  => isset( $manifest['files']['count'] ) ? $manifest['files']['count'] : 0,
-				'sha256' => $manifest['archive']['sha256'],
-			)
-		);
 
 		/**
 		 * Fires once a package is complete. Add-ons use this to upload it to remote
@@ -185,6 +214,20 @@ final class Step_Finalize implements Step_Interface {
 			// the base archive still holds it and nothing says otherwise.
 			if ( ! is_wp_error( $before ) && ! is_wp_error( $now ) ) {
 				$deleted = \Dotance\Sitecarry\Chain::deletions( $before, $now );
+
+				// Minus everything that is absent without being deleted — a folder
+				// that stopped being readable, a file past the size limit, a path
+				// excluded since the base — or a chain restore would delete files
+				// that are alive on the site.
+				$scan    = (array) $job->get( 'scan', array() );
+				list( $exclude_paths, $exclude_names ) = Step_Scan::exclusions( $job );
+				$deleted = \Dotance\Sitecarry\Chain::filter_deletions(
+					$deleted,
+					isset( $scan['skipped'] ) ? (array) $scan['skipped'] : array(),
+					Job::SKIP_CAP,
+					$exclude_paths,
+					$exclude_names
+				);
 			}
 		}
 

@@ -32,6 +32,9 @@ final class Paths {
 		'database.sql',
 		'secret.json',
 		'lock',
+		// A stale lock is renamed onto this before it is cleared, so the takeover
+		// is atomic; a crash in between leaves this behind to be cleaned up.
+		'lock.stale',
 		// The archive's central directory, accumulated while it is being built.
 		'cd.bin',
 		// Present only while a stop has been asked for and not yet acted on.
@@ -39,8 +42,10 @@ final class Paths {
 		// A rehearsal's progress while it runs, and the report it leaves behind.
 		'rehearsal_state.json',
 		'rehearsal.json',
-		// A restore's progress, so a closed browser does not lose it.
+		// A restore's progress, so a closed browser does not lose it. Written
+		// beside first and renamed into place, so a crash cannot truncate it.
 		'restore_state.json',
+		'restore_state.json.tmp',
 	);
 
 	/**

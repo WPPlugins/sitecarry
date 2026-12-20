@@ -37,6 +37,14 @@ final class Sql_Import {
 	private static $changed = array();
 
 	/**
+	 * Statements left out this tick because their table is outside the prefix
+	 * this import owns.
+	 *
+	 * @var int
+	 */
+	private static $foreign = 0;
+
+	/**
 	 * This server's collations as a lookup set; empty when it would not say.
 	 *
 	 * @return array<string,bool>
@@ -113,6 +121,7 @@ final class Sql_Import {
 
 		self::supported_collations();
 		self::$changed = array();
+		self::$foreign = 0;
 
 		$reader = new \Sitecarry_Sql_Reader();
 		$count  = (int) $cursor['statements'];
@@ -157,8 +166,10 @@ final class Sql_Import {
 		$cursor['offset']     = $done ? 0 : ( ftell( $stream ) - $reader->buffered() );
 		$cursor['statements'] = $count;
 
-		// Kept across ticks, so whoever reports the import can say what was changed.
+		// Kept across ticks, so whoever reports the import can say what was changed
+		// and what was left out.
 		$cursor['collations'] = array_merge( isset( $cursor['collations'] ) ? (array) $cursor['collations'] : array(), self::$changed );
+		$cursor['foreign']    = (int) ( $cursor['foreign'] ?? 0 ) + self::$foreign;
 
 		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 		$zip->close();
@@ -309,11 +320,19 @@ final class Sql_Import {
 		}
 
 		if ( 0 !== strpos( $m[1], $to ) ) {
-			return sprintf(
-				/* translators: %s: table name. */
-				__( 'Refusing to import: a statement targets %s, which is outside the tables this import owns.', 'sitecarry' ),
-				$m[1]
-			);
+			/*
+			 * A table outside the prefix this import owns. With "every table in the
+			 * database" switched on, a package legitimately carries other prefixes;
+			 * this import's sandbox (a rehearsal's scratch tables, a restore's staged
+			 * set) can only ever hold the site's own. The statement is not executed —
+			 * that is the safety line — but it must not abort the import either, or a
+			 * perfectly good all-tables package can never be rehearsed or restored
+			 * from inside WordPress. Counted, so the report says what was left to the
+			 * standalone installer, which restores every table.
+			 */
+			++self::$foreign;
+
+			return '';
 		}
 
 		// The import shares one database with the live site, and InnoDB requires

@@ -584,10 +584,24 @@ final class Health {
 				break;
 			}
 
+			$bytes = 0;
+
+			foreach ( (array) $members as $id ) {
+				$bytes += (int) ( $sizes[ $id ] ?? 0 );
+			}
+
+			// A chain whose archives are no longer on this server takes no local
+			// space, so deleting it frees nothing here — it would only destroy the
+			// off-site copy, and this limit is about space on this server.
+			if ( $bytes < 1 ) {
+				continue;
+			}
+
 			foreach ( (array) $members as $id ) {
 				$delete[] = (string) $id;
-				$total   -= (int) ( $sizes[ $id ] ?? 0 );
 			}
+
+			$total -= $bytes;
 		}
 
 		return $delete;

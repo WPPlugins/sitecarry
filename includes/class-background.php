@@ -384,8 +384,22 @@ final class Background {
 				return false;
 			}
 
-			// Stale: whoever held it died without releasing.
-			@unlink( $lock ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink
+			/*
+			 * Stale: whoever held it died without releasing. Moved aside rather than
+			 * unlinked, because rename is atomic where unlink-then-create is not: two
+			 * processes finding the same stale lock would otherwise interleave as
+			 * "A creates, B unlinks A's fresh lock, B creates" — and both would hold
+			 * it. Only one rename of the same file can succeed; the loser falls
+			 * through to the create below, which 'x' makes a fair race of.
+			 */
+			$claim = $lock . '.stale';
+
+			if ( @rename( $lock, $claim ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- losing this race is handled: the create below stays the one gate.
+				@unlink( $claim ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink
+			} elseif ( file_exists( $lock ) ) {
+				// Not renamed and still there: it cannot be cleared, so it holds.
+				return false;
+			}
 		}
 
 		// 'x' fails if the file appeared in the meantime, which is what makes this

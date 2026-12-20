@@ -333,6 +333,16 @@ final class Restore {
 			);
 		}
 
+		// The same restore, started again from a second tab, would reset its state
+		// under the live one — and after the swap, a reset re-runs the swap and
+		// drops the two-day copy of the site it replaced.
+		if ( ! empty( $running['id'] ) && $running['id'] === $id ) {
+			return new \WP_Error(
+				'sitecarry_restore_busy',
+				__( 'This restore is already running. Watch its progress on the Backups screen.', 'sitecarry' )
+			);
+		}
+
 		$import   = ! empty( $options['import'] ) && ! empty( $options['ticket_hash'] );
 		$problems = self::preflight( $id, $import );
 
@@ -694,12 +704,14 @@ final class Restore {
 		$cursor = array(
 			'offset'     => (int) $state['sql_offset'],
 			'statements' => (int) $state['statements'],
+			'foreign'    => (int) ( $state['foreign'] ?? 0 ),
 		);
 
 		$result = Sql_Import::tick( $archive, $cursor, $budget, (string) $state['origin'], self::STAGE_PREFIX );
 
 		$state['sql_offset'] = $cursor['offset'];
 		$state['statements'] = $cursor['statements'];
+		$state['foreign']    = (int) ( $cursor['foreign'] ?? 0 );
 
 		if ( '' !== $result['error'] ) {
 			self::drop_prefix( self::STAGE_PREFIX );
@@ -726,6 +738,17 @@ final class Restore {
 			self::drop_prefix( self::STAGE_PREFIX );
 
 			throw new \RuntimeException( __( 'The package\'s database export is missing its options table, so it was not swapped in.', 'sitecarry' ) );
+		}
+
+		// "Every table" packages carry other prefixes too; those statements are not
+		// run here (the staged set holds this site's own tables only) and belong to
+		// the standalone installer. Said in the log, not silently dropped.
+		if ( (int) ( $state['foreign'] ?? 0 ) > 0 ) {
+			$state['log'][] = sprintf(
+				/* translators: %s: number of statements. */
+				__( '%s statements for tables outside this site\'s prefix were left out; the standalone installer restores those tables.', 'sitecarry' ),
+				number_format_i18n( (int) $state['foreign'] )
+			);
 		}
 
 		// A package from another site still points at that site everywhere. The
@@ -927,6 +950,16 @@ final class Restore {
 		$staged = self::tables( self::STAGE_PREFIX );
 
 		if ( ! $staged ) {
+			// A crash in the moments after the RENAME can leave the state saying
+			// "swap" while the tables are already in place. Re-running the swap
+			// then has nothing to rename; what it must not do is call that a
+			// failure, which would strand a site that is actually fine.
+			if ( ! empty( $state['swapped'] ) ) {
+				$state['step'] = 'files';
+
+				return $state;
+			}
+
 			throw new \RuntimeException( __( 'The imported tables went missing before they could be swapped in.', 'sitecarry' ) );
 		}
 
@@ -1000,6 +1033,13 @@ final class Restore {
 			throw new \RuntimeException( __( 'The database could not be swapped in, so nothing was changed.', 'sitecarry' ) );
 		}
 
+		// Written to disk NOW, not when the tick ends: the swap is the one step
+		// that must never look undone when it is done. A crash between here and
+		// the tick's own save would otherwise leave a state that re-runs the
+		// swap against tables that have already moved.
+		$state['swapped'] = true;
+		self::save( (string) $state['id'], $state );
+
 		if ( ! self::roles_in_place() ) {
 			Sql_Import::move_prefix_in_data( self::STAGE_PREFIX, $wpdb->prefix );
 
@@ -1018,9 +1058,8 @@ final class Restore {
 			);
 		}
 
-		$state['swapped'] = true;
-		$state['step']    = 'files';
-		$state['log'][]   = sprintf(
+		$state['step']  = 'files';
+		$state['log'][] = sprintf(
 			/* translators: %s: number of tables. */
 			__( '%s tables swapped in. The site you had is kept beside them for two days.', 'sitecarry' ),
 			number_format_i18n( count( $staged ) )
@@ -1140,6 +1179,40 @@ final class Restore {
 	}
 
 	/**
+	 * Where an archive entry may be written, or null for one that must not be.
+	 *
+	 * A package is not always one this site built: it can be uploaded, pulled over
+	 * a migration link, or dropped into the folder by hand. An entry named
+	 * `www/../../x` would otherwise write outside the site. The standalone
+	 * installer refuses these in scy_safe_target(); this is the same refusal for
+	 * the in-WordPress restore. Pure, so it is testable.
+	 *
+	 * @param string $root Site root, with a trailing slash.
+	 * @param string $name Entry name from the archive.
+	 * @return string|null Absolute target path, or null to refuse the entry.
+	 */
+	public static function entry_target( $root, $name ) {
+		if ( 0 !== strpos( $name, 'www/' ) || false !== strpos( $name, chr( 0 ) ) ) {
+			return null;
+		}
+
+		// A `.`, `..` or empty segment resolves to a file under another spelling —
+		// `www/./wp-config.php` and `www/a/../wp-config.php` are wp-config.php —
+		// and the KEEP list compares spellings. No package this plugin builds
+		// contains such a name, wherever the path would land. A plain trailing
+		// slash stays allowed: that is how a zip marks a directory.
+		$relative = substr( $name, 4 );
+
+		if ( preg_match( '#(^|[/\\\\])\.\.?([/\\\\]|$)#', $relative ) || preg_match( '#^[/\\\\]|[/\\\\][/\\\\]#', $relative ) ) {
+			return null;
+		}
+
+		$target = $root . substr( $name, 4 );
+
+		return Paths::contains( untrailingslashit( $root ), untrailingslashit( $target ) ) ? $target : null;
+	}
+
+	/**
 	 * The package's files, back over the site.
 	 *
 	 * @param array  $state  Restore state.
@@ -1183,14 +1256,22 @@ final class Restore {
 				continue;
 			}
 
+			// An entry whose path escapes the site root is refused, the way the
+			// standalone installer refuses it. A package this plugin built never
+			// holds one; an uploaded or pulled one is not this plugin's work.
+			$target = self::entry_target( $root, $name );
+
+			if ( null === $target ) {
+				$state['refused'] = (int) ( $state['refused'] ?? 0 ) + 1;
+				continue;
+			}
+
 			$relative = substr( $name, 4 );
 
 			if ( '' === $relative || self::is_kept( $relative ) ) {
 				++$state['skipped'];
 				continue;
 			}
-
-			$target = $root . $relative;
 
 			// wp_mkdir_p() makes every missing level. The filesystem's own mkdir() makes
 			// one, which is enough on the site a package came from and fails on a fresh
@@ -1236,6 +1317,14 @@ final class Restore {
 				number_format_i18n( $state['files'] ),
 				number_format_i18n( $state['skipped'] )
 			);
+
+			if ( ! empty( $state['refused'] ) ) {
+				$state['log'][] = sprintf(
+					/* translators: %s: number of archive entries. */
+					__( '%s archive entries were refused because their paths pointed outside this site.', 'sitecarry' ),
+					number_format_i18n( (int) $state['refused'] )
+				);
+			}
 		}
 
 		return $state;
@@ -1702,8 +1791,26 @@ final class Restore {
 	private static function save( $id, array $state ) {
 		$path = Paths::job_file( $id, 'restore_state.json' );
 
-		if ( ! is_wp_error( $path ) ) {
+		if ( is_wp_error( $path ) ) {
+			return;
+		}
+
+		// Written beside and renamed into place, so a crash mid-write can never
+		// leave a truncated state — which tick() would read as "no restore is in
+		// progress" and, after an import's swap, strand the site in safe mode.
+		$temp = Paths::job_file( $id, 'restore_state.json.tmp' );
+
+		if ( is_wp_error( $temp ) ) {
+			return;
+		}
+
+		if ( false === file_put_contents( $temp, (string) wp_json_encode( $state ) ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			return;
+		}
+
+		if ( ! @rename( $temp, $path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- some Windows setups refuse to rename over an existing file; the fallback below covers them.
 			file_put_contents( $path, (string) wp_json_encode( $state ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			wp_delete_file( $temp );
 		}
 	}
 }

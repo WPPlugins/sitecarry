@@ -131,7 +131,7 @@ final class Step_Database implements Step_Interface {
 
 			$info      = $describe[ $table ];
 			$requested = $chunk;
-			$rows      = $this->page( $table, $info, $db['key'], $offset, $requested, $job );
+			$rows      = $this->page( $table, $info, self::unpack_key( $db ), $offset, $requested, $job );
 
 			if ( ! is_array( $rows ) || ! $rows ) {
 				$db['table_index'] = $index + 1;
@@ -159,13 +159,19 @@ final class Step_Database implements Step_Interface {
 
 			// Remember the last row's primary key, so the next page continues after it
 			// rather than re-counting rows from an OFFSET that is neither stable nor free.
+			// Hex, because this travels through the state file as JSON: a BINARY key's
+			// raw bytes are not valid UTF-8, and wp_json_encode() quietly alters such
+			// bytes instead of failing — the resumed cursor would not be the saved one,
+			// and the dump would skip or repeat rows without a word.
 			if ( $info['keys'] ) {
 				$last       = $rows[ count( $rows ) - 1 ];
 				$db['key']  = array();
 
 				foreach ( $info['keys'] as $position ) {
-					$db['key'][] = isset( $last[ $position ] ) ? $last[ $position ] : null;
+					$db['key'][] = isset( $last[ $position ] ) ? bin2hex( (string) $last[ $position ] ) : null;
 				}
+
+				$db['key_hex'] = true;
 			}
 
 			// A table of very wide rows would otherwise build a huge string in memory.
@@ -198,6 +204,39 @@ final class Step_Database implements Step_Interface {
 		$job->set( 'db', $db );
 
 		return $complete;
+	}
+
+	/**
+	 * The saved keyset cursor, back in raw bytes. Pure, so it is testable.
+	 *
+	 * A state written by 1.42.0 or earlier carries the raw values; one written from
+	 * now on carries hex and says so.
+	 *
+	 * @param array $db The step's state.
+	 * @return array|null Raw key values, or null when there is no cursor.
+	 */
+	public static function unpack_key( array $db ) {
+		if ( ! isset( $db['key'] ) || ! is_array( $db['key'] ) ) {
+			return null;
+		}
+
+		if ( empty( $db['key_hex'] ) ) {
+			return $db['key'];
+		}
+
+		$values = array();
+
+		foreach ( $db['key'] as $value ) {
+			if ( null === $value ) {
+				$values[] = null;
+				continue;
+			}
+
+			$raw      = @hex2bin( (string) $value ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a mangled value decodes to false, handled below.
+			$values[] = false === $raw ? (string) $value : $raw;
+		}
+
+		return $values;
 	}
 
 	/**
@@ -310,7 +349,9 @@ final class Step_Database implements Step_Interface {
 	 * @param string $mode     fopen mode.
 	 */
 	private function write( $path, $contents, $mode ) {
-		$handle = fopen( $path, $mode ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		// Always binary: the byte counters and the resume truncation depend on
+		// what is written being exactly what was counted, on every platform.
+		$handle = fopen( $path, $mode . 'b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 
 		if ( false === $handle ) {
 			throw new \RuntimeException( __( 'Could not write the database export.', 'sitecarry' ) );
@@ -329,6 +370,24 @@ final class Step_Database implements Step_Interface {
 
 		if ( $job->option( 'all_tables', false ) ) {
 			$tables = $wpdb->get_col( 'SHOW TABLES' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+
+			// Never Sitecarry's own scratch: a rehearsal's copy of the database, a
+			// restore's staged tables, or the set a restore kept as its way back.
+			// Left in, "every table" would hold the site's data twice over.
+			$tables = array_values(
+				array_filter(
+					(array) $tables,
+					static function ( $table ) {
+						foreach ( array( 'scyreh_', 'scyres_', 'scyold_' ) as $scratch ) {
+							if ( 0 === strpos( (string) $table, $scratch ) ) {
+								return false;
+							}
+						}
+
+						return true;
+					}
+				)
+			);
 		} else {
 			// esc_like matters: `_` is a LIKE wildcard, so a raw `wp_` prefix would
 			// also match tables belonging to a different install such as `wpx_`.

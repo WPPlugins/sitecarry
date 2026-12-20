@@ -1377,7 +1377,7 @@ function scy_step_config( array $state ) {
 			// containing ")" would otherwise cut the replacement short.
 			$config = preg_replace(
 				'/^[ \t]*define\s*\(\s*([\'"])' . $constant . '\1.*$/m',
-				"define( '" . $constant . "', '" . scy_php_string( $value ) . "' );",
+				scy_preg_replacement( "define( '" . $constant . "', '" . scy_php_string( $value ) . "' );" ),
 				$config,
 				1
 			);
@@ -1387,7 +1387,7 @@ function scy_step_config( array $state ) {
 			if ( preg_match( '/define\s*\(\s*([\'"])' . $constant . '\1/', $config ) ) {
 				$config = preg_replace(
 					'/^[ \t]*define\s*\(\s*([\'"])' . $constant . '\1.*$/m',
-					"define( '" . $constant . "', '" . scy_php_string( $state['target']['url'] ) . "' );",
+					scy_preg_replacement( "define( '" . $constant . "', '" . scy_php_string( $state['target']['url'] ) . "' );" ),
 					$config,
 					1
 				);
@@ -1402,7 +1402,7 @@ function scy_step_config( array $state ) {
 		if ( '' !== $target && $target !== (string) $state['origin']['prefix'] ) {
 			$config = preg_replace(
 				'/^[ \t]*\$table_prefix\s*=.*$/m',
-				'$table_prefix = \'' . scy_php_string( $target ) . "';",
+				scy_preg_replacement( '$table_prefix = \'' . scy_php_string( $target ) . "';" ),
 				$config,
 				1
 			);
@@ -1424,6 +1424,20 @@ function scy_step_config( array $state ) {
  */
 function scy_php_string( $value ) {
 	return str_replace( array( '\\', "'" ), array( '\\\\', "\\'" ), $value );
+}
+
+/**
+ * Escapes a string for use as a preg_replace() REPLACEMENT.
+ *
+ * There `$0`, `${1}` and `\\` are live syntax: a database password containing
+ * `$0` would expand to the whole matched line and write a wp-config.php that
+ * does not parse. scy_php_string() cannot know about that layer; this does.
+ *
+ * @param string $value Replacement text.
+ * @return string
+ */
+function scy_preg_replacement( $value ) {
+	return addcslashes( $value, '\\$' );
 }
 
 /**
@@ -2116,8 +2130,9 @@ header( 'X-Robots-Tag: noindex, nofollow' );
 					}
 
 					if ( data.stats.skipped.length ) {
+						// Table names come out of the restored database: data, not markup.
 						notes += '<p>Tables without a primary key were left untouched: <code>' +
-							data.stats.skipped.join( '</code>, <code>' ) + '</code></p>';
+							data.stats.skipped.map( function ( name ) { return String( name ).replace( /[<>&]/g, '' ); } ).join( '</code>, <code>' ) + '</code></p>';
 					}
 
 					$( 'panel-run' ).hidden = true;
@@ -2126,9 +2141,9 @@ header( 'X-Robots-Tag: noindex, nofollow' );
 					$( 'done-body' ).innerHTML =
 						'<p>The site has been restored. ' + data.stats.rows + ' database rows were updated to the new address.</p>' +
 						notes +
-						'<p>Removed: <code>' + end.removed.join( '</code>, <code>' ) + '</code></p>' +
+						'<p>Removed: <code>' + end.removed.map( function ( name ) { return String( name ).replace( /[<>&]/g, '' ); } ).join( '</code>, <code>' ) + '</code></p>' +
 						'<p><strong>Log in and re-save Settings → Permalinks</strong> so the rewrite rules match this server.</p>' +
-						'<p><a href="' + end.login + '">Go to the login page</a></p>';
+						'<p><a href="' + String( end.login ).replace( /["'<>&]/g, '' ) + '">Go to the login page</a></p>';
 				} );
 			} )
 			.catch( function ( error ) {

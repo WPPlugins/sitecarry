@@ -123,12 +123,37 @@ final class Step_Scan implements Step_Interface {
 	}
 
 	/**
+	 * One saved path, back in raw bytes. Pure, so it is testable.
+	 *
+	 * @param string $value   Saved value.
+	 * @param bool   $encoded Whether the state says it was encoded.
+	 * @return string
+	 */
+	public static function unpack_path( $value, $encoded ) {
+		return $encoded ? rawurldecode( $value ) : $value;
+	}
+
+	/**
+	 * A saved list of paths, back in raw bytes.
+	 *
+	 * @param string[] $values  Saved values.
+	 * @param bool     $encoded Whether the state says they were encoded.
+	 * @return string[]
+	 */
+	public static function unpack_paths( array $values, $encoded ) {
+		return $encoded ? array_map( 'rawurldecode', $values ) : $values;
+	}
+
+	/**
 	 * Builds the exclusion lists for a job, including Sitecarry's own storage.
+	 *
+	 * Public and static: the finalize step uses the same rules to keep paths that
+	 * are merely excluded now out of an increment's deletions list.
 	 *
 	 * @param Job $job Job being run.
 	 * @return array{0:string[],1:string[]}
 	 */
-	private function exclusions( Job $job ) {
+	public static function exclusions( Job $job ) {
 		$paths = self::EXCLUDE_PATHS;
 		$names = self::EXCLUDE_NAMES;
 
@@ -215,7 +240,7 @@ final class Step_Scan implements Step_Interface {
 			}
 		}
 
-		$handle = fopen( $path, 'a' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$handle = fopen( $path, 'ab' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 
 		if ( false === $handle ) {
 			throw new \RuntimeException( __( 'Could not write the file list.', 'sitecarry' ) );
@@ -223,7 +248,7 @@ final class Step_Scan implements Step_Interface {
 
 		$written = (int) $scan['txt_bytes'];
 
-		list( $exclude_paths, $exclude_names ) = $this->exclusions( $job );
+		list( $exclude_paths, $exclude_names ) = self::exclusions( $job );
 
 		$max_file = (int) $job->option( 'max_file_mb', Settings::MAX_FILE_MB );
 
@@ -232,8 +257,13 @@ final class Step_Scan implements Step_Interface {
 		$previous = $this->parent_index( $job );
 
 		$root    = Paths::site_root();
-		$queue   = isset( $scan['dir_queue'] ) ? (array) $scan['dir_queue'] : array( '' );
-		$current = isset( $scan['current'] ) ? $scan['current'] : null;
+		$queue   = isset( $scan['dir_queue'] ) ? self::unpack_paths( (array) $scan['dir_queue'], ! empty( $scan['enc'] ) ) : array( '' );
+		$current = isset( $scan['current'] ) && is_array( $scan['current'] )
+			? array(
+				'rel'   => self::unpack_path( (string) $scan['current']['rel'], ! empty( $scan['enc'] ) ),
+				'after' => self::unpack_path( (string) $scan['current']['after'], ! empty( $scan['enc'] ) ),
+			)
+			: null;
 
 		while ( ! $budget->expired() ) {
 			if ( null === $current ) {
@@ -363,8 +393,18 @@ final class Step_Scan implements Step_Interface {
 
 		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 
-		$scan['dir_queue'] = array_values( $queue );
-		$scan['current']   = $current;
+		// The queue and the cursor hold real directory and file names, and a name
+		// does not have to be valid UTF-8 — but the state file is JSON, and
+		// wp_json_encode() quietly alters invalid UTF-8 instead of failing. Encoded
+		// here and decoded on the next tick, so what resumes is what was saved.
+		$scan['dir_queue'] = array_map( 'rawurlencode', array_values( $queue ) );
+		$scan['current']   = null === $current
+			? null
+			: array(
+				'rel'   => rawurlencode( (string) $current['rel'] ),
+				'after' => rawurlencode( (string) $current['after'] ),
+			);
+		$scan['enc']       = 1;
 		$scan['txt_bytes'] = $written;
 
 		$existing = (array) $job->get( 'scan', array() );

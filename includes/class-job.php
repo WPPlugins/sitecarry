@@ -19,6 +19,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Job {
 
+	/** Most skips recorded per job; past this the list stops naming them. */
+	const SKIP_CAP = 500;
+
 	/**
 	 * @var string
 	 */
@@ -50,6 +53,16 @@ final class Job {
 
 		if ( '' !== $problem ) {
 			return new \WP_Error( 'sitecarry_database_unsupported', $problem );
+		}
+
+		// The mirror of Rehearsal::start()'s "a backup is running" check. Without
+		// it, a backup with "every table" switched on dumps the rehearsal's scratch
+		// copy of the database into the package — the site's data twice over.
+		if ( Rehearsal::active() ) {
+			return new \WP_Error(
+				'sitecarry_rehearsing',
+				__( 'A rehearsal is running. Back up once it has finished — a few minutes.', 'sitecarry' )
+			);
 		}
 
 		$dir = Paths::ensure_storage();
@@ -283,7 +296,7 @@ final class Job {
 		}
 
 		// Cap the list: a broken permissions setup could otherwise log a million lines.
-		if ( count( $scan['skipped'] ) < 500 ) {
+		if ( count( $scan['skipped'] ) < self::SKIP_CAP ) {
 			$scan['skipped'][] = array(
 				'reason' => $reason,
 				'path'   => $path,

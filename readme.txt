@@ -4,7 +4,7 @@ Tags: backup, database backup, restore, cloud backup, site migration
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.42.0
+Stable tag: 1.42.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -493,6 +493,15 @@ Screenshots, what is inside, the release history and answers to setup questions 
 11. The confirmation: a backup of the site first, the old site's address changed to this one's, and the sign-out that follows because the users are the old site's.
 
 == Changelog ==
+
+= 1.42.1 =
+* Security: the one-button restore now refuses archive entries whose paths point outside the site (the standalone installer always has), so a crafted package uploaded or pulled from another site cannot write elsewhere on the server.
+* Fixed: the installer no longer writes a broken wp-config.php when a database password contains a dollar sign followed by a digit, or ends in a backslash.
+* Fixed: with "every table in the database" switched on, a package can now be rehearsed and restored from inside WordPress: tables of other prefixes are left to the standalone installer and the report says so, instead of the import stopping. Sitecarry's own scratch tables are never dumped, and a backup waits while a rehearsal runs.
+* Fixed: an increment no longer lists a file as deleted when it was merely unreadable, over the size limit, or newly excluded — restoring a chain could delete files that were still on the site.
+* Fixed: resuming a backup mid-table over a BINARY primary key, or mid-folder over file names that are not valid UTF-8, could silently skip or repeat rows and files. The resume positions now survive the state file unchanged.
+* Fixed: a crash in the moments around the database swap could leave a restore that failed on every retry with "the imported tables went missing", although the swap had succeeded. The swap is recorded the moment it happens, a re-run recognises it, the restore's progress file is written so a crash cannot truncate it, and a running restore cannot be started a second time from another tab.
+* Fixed: two processes could in rare timing both take over the lock of a stalled backup and write the same archive at once.
 
 = 1.42.0 =
 * New: after every upload Sitecarry asks the destination what it now holds and compares it with the package: size and checksum on Google Drive and Amazon S3, size on FTP. A copy that does not match is deleted, reported, and not counted as an off-site copy. Packages say "Checked on Google Drive".

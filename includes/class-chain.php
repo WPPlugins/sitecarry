@@ -105,7 +105,7 @@ final class Chain {
 			return null;
 		}
 
-		$handle = fopen( $path, 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$handle = fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 
 		if ( false === $handle ) {
 			return null;
@@ -156,7 +156,7 @@ final class Chain {
 			return array();
 		}
 
-		$handle = fopen( $new_index, 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$handle = fopen( $new_index, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 
 		if ( false === $handle ) {
 			return array();
@@ -174,6 +174,82 @@ final class Chain {
 		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 
 		return array_keys( $previous );
+	}
+
+	/**
+	 * Takes out of a deletions list everything that is absent for a reason other
+	 * than deletion. Pure, so it is testable.
+	 *
+	 * The raw list is "in the parent index, not in this one" — but a path also
+	 * leaves the index when its directory stopped being readable, when the file
+	 * grew past the size limit, or when someone added it to the exclusions. Each
+	 * of those files is still on the site, and a chain restore that replays the
+	 * raw list would delete it.
+	 *
+	 * @param string[] $deleted       Raw deletions, from deletions().
+	 * @param array    $skipped       This backup's skip list: [reason, path] rows.
+	 * @param int      $skip_cap      Size at which the skip list stops recording.
+	 * @param string[] $exclude_paths Current exclusion prefixes.
+	 * @param string[] $exclude_names Current excluded basenames.
+	 * @return string[]
+	 */
+	public static function filter_deletions( array $deleted, array $skipped, $skip_cap, array $exclude_paths, array $exclude_names ) {
+		if ( ! $deleted ) {
+			return array();
+		}
+
+		// A skip list that hit its cap no longer names everything that was left
+		// out, so nothing can be subtracted with confidence. An empty deletions
+		// list only means deleted files come back on restore; a wrong one deletes
+		// files that are alive.
+		if ( count( $skipped ) >= (int) $skip_cap ) {
+			return array();
+		}
+
+		$exact    = array();
+		$prefixes = array();
+
+		foreach ( $skipped as $skip ) {
+			$reason = (string) ( $skip['reason'] ?? '' );
+			$path   = (string) ( $skip['path'] ?? '' );
+
+			if ( '' === $path || 'vanished' === $reason ) {
+				// A vanished file really is gone: it belongs on the list.
+				continue;
+			}
+
+			$exact[ $path ] = true;
+
+			// An unreadable directory took its whole subtree out of the index.
+			if ( 'unreadable-dir' === $reason ) {
+				$prefixes[] = $path . '/';
+			}
+		}
+
+		$kept = array();
+
+		foreach ( $deleted as $path ) {
+			if ( isset( $exact[ $path ] ) ) {
+				continue;
+			}
+
+			$under = false;
+
+			foreach ( $prefixes as $prefix ) {
+				if ( 0 === strpos( $path, $prefix ) ) {
+					$under = true;
+					break;
+				}
+			}
+
+			if ( $under || \Dotance\Sitecarry\Steps\Step_Scan::is_excluded( $path, $exclude_paths, $exclude_names ) ) {
+				continue;
+			}
+
+			$kept[] = $path;
+		}
+
+		return $kept;
 	}
 
 	/**

@@ -75,7 +75,7 @@ final class Step_Files implements Step_Interface {
 		$files  = (array) $job->get( 'files', array() );
 		$offset = isset( $files['offset'] ) ? (int) $files['offset'] : 0;
 
-		$handle = fopen( $manifest, 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$handle = fopen( $manifest, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 
 		if ( false === $handle ) {
 			throw new \RuntimeException( __( 'Could not read the file list.', 'sitecarry' ) );
@@ -120,7 +120,11 @@ final class Step_Files implements Step_Interface {
 						$big  = $size >= self::BIG_FILE;
 
 						if ( $big ) {
-							$tries = isset( $files['trying']['path'] ) && $files['trying']['path'] === $relative ? (int) $files['trying']['count'] + 1 : 1;
+							// The stored path is rawurlencoded: it goes into the state
+							// file as JSON, and wp_json_encode() alters a name that is
+							// not valid UTF-8 — the comparison would then never match,
+							// and MAX_TRIES would never trigger for that file.
+							$tries = isset( $files['trying']['path'] ) && $files['trying']['path'] === rawurlencode( $relative ) ? (int) $files['trying']['count'] + 1 : 1;
 
 							// The same file has now been started more often than a request
 							// can be expected to be killed by chance. Leave it out and say
@@ -134,7 +138,7 @@ final class Step_Files implements Step_Interface {
 							}
 
 							$files['trying'] = array(
-								'path'  => $relative,
+								'path'  => rawurlencode( $relative ),
 								'count' => $tries,
 							);
 							$this->checkpoint( $job, $files, $offset, $added, $zip );

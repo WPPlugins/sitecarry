@@ -370,6 +370,7 @@ final class Rehearsal {
 			'offset'     => (int) $state['sql_offset'],
 			'statements' => (int) $state['statements'],
 			'collations' => isset( $state['collations'] ) ? (array) $state['collations'] : array(),
+			'foreign'    => (int) ( $state['foreign'] ?? 0 ),
 		);
 
 		$result = Sql_Import::tick( $path, $cursor, $budget, (string) $state['origin'], (string) $state['prefix'] );
@@ -377,6 +378,7 @@ final class Rehearsal {
 		$state['sql_offset'] = $cursor['offset'];
 		$state['statements'] = $cursor['statements'];
 		$state['collations'] = $cursor['collations'];
+		$state['foreign']    = (int) ( $cursor['foreign'] ?? 0 );
 
 		if ( '' !== $result['error'] ) {
 			return self::record( $state, 'L3', false, $result['error'], 'done' );
@@ -441,7 +443,26 @@ final class Rehearsal {
 			$found += (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		}
 
-		$ok = $found === $expected;
+		// An "every table" package also counted rows of tables outside this site's
+		// prefix, which the import rightly leaves out — so an exact match is only
+		// owed when nothing was left out.
+		$foreign = (int) ( $state['foreign'] ?? 0 );
+		$ok      = $foreign > 0 ? $found <= $expected && $found > 0 : $found === $expected;
+
+		if ( $ok && $foreign > 0 ) {
+			return self::record(
+				$state,
+				'L4',
+				true,
+				sprintf(
+					/* translators: 1: rows imported, 2: statements left out. */
+					__( '%1$s rows under this site\'s prefix. %2$s statements for other prefixes were left out; the standalone installer restores those tables.', 'sitecarry' ),
+					number_format_i18n( $found ),
+					number_format_i18n( $foreign )
+				),
+				'probe'
+			);
+		}
 
 		return self::record(
 			$state,
@@ -995,6 +1016,26 @@ final class Rehearsal {
 		$report = json_decode( (string) file_get_contents( $path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 
 		return is_array( $report ) ? $report : array();
+	}
+
+	/**
+	 * Whether a rehearsal is running right now, on any package.
+	 *
+	 * Judged by the state file's own age: every tick rewrites it, so one that has
+	 * gone quiet for a few minutes is dead, not running — the sweep clears it.
+	 *
+	 * @return bool
+	 */
+	public static function active() {
+		$files = glob( Paths::storage_dir() . '*_rehearsal_state.json' );
+
+		foreach ( (array) $files as $file ) {
+			if ( time() - (int) @filemtime( $file ) < 5 * MINUTE_IN_SECONDS ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a vanished file reads as 0, which is simply old.
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
